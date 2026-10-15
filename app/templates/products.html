@@ -59,6 +59,22 @@
         margin: 12px 0;
       }
 
+      .product-filters {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 16px 0;
+        flex-wrap: wrap;
+      }
+
+      .product-filters select {
+        padding: 10px 12px;
+        border: 1px solid #444;
+        border-radius: 8px;
+        background: #202127;
+        color: white;
+      }
+
       .profit-positive {
         color: #65d995;
       }
@@ -159,11 +175,16 @@
 
       <h2>Список товарів</h2>
 
-      <p class="commission-note">
-        Комісія платформи налаштовується вище. Прибуток розраховується з
-        урахуванням собівартості та комісії, але не враховує інші можливі
-        витрати.
-      </p>
+      <div class="product-filters">
+        <label for="product-status-filter">Показати:</label>
+        <select id="product-status-filter">
+          <option value="all">Усі товари</option>
+          <option value="true">Лише активні</option>
+          <option value="false">Лише неактивні</option>
+        </select>
+      </div>
+
+      <p class="commission-note"></p>
 
       <div style="overflow-x: auto">
         <table class="product-table">
@@ -195,6 +216,7 @@
       const form = document.getElementById("product-form");
       const list = document.getElementById("products-list");
       const notice = document.getElementById("notice");
+      const statusFilter = document.getElementById("product-status-filter");
 
       let editingProductId = null;
 
@@ -252,7 +274,10 @@
       }
 
       async function loadProducts() {
-        const response = await fetch("/api/products");
+        const filterValue = statusFilter.value;
+        const query = filterValue === "all" ? "" : `?is_active=${filterValue}`;
+
+        const response = await fetch(`/api/products${query}`);
 
         if (!response.ok) {
           throw new Error("Не вдалося завантажити товари.");
@@ -310,7 +335,58 @@
             form.scrollIntoView({ behavior: "smooth", block: "center" });
           });
 
-          actionsCell.append(editButton);
+          const statusButton = document.createElement("button");
+          statusButton.type = "button";
+          statusButton.textContent = product.is_active
+            ? "Деактивувати"
+            : "Активувати";
+
+          statusButton.addEventListener("click", async () => {
+            const action = product.is_active ? "деактивувати" : "активувати";
+
+            if (
+              !window.confirm(
+                `Ви впевнені, що хочете ${action} товар "${product.name}"?`,
+              )
+            ) {
+              return;
+            }
+
+            statusButton.disabled = true;
+
+            try {
+              const response = await fetch(
+                `/api/products/${product.id}/status`,
+                {
+                  method: "PATCH",
+                  headers: {
+                    "Content-Type": "application/json",
+                  },
+                  body: JSON.stringify({
+                    is_active: !product.is_active,
+                  }),
+                },
+              );
+
+              const result = await response.json();
+
+              if (!response.ok) {
+                throw new Error(
+                  typeof result.detail === "string"
+                    ? result.detail
+                    : "Не вдалося змінити статус товару.",
+                );
+              }
+
+              notice.textContent = `Статус товару "${product.name}" змінено.`;
+              await loadProducts();
+            } catch (error) {
+              notice.textContent = error.message;
+              statusButton.disabled = false;
+            }
+          });
+
+          actionsCell.append(editButton, statusButton);
           row.append(actionsCell);
           list.append(row);
         }
@@ -465,6 +541,11 @@
         list.append(row);
       });
       loadCommission();
+      statusFilter.addEventListener("change", () => {
+        loadProducts().catch((error) => {
+          notice.textContent = error.message;
+        });
+      });
     </script>
   </body>
 </html>
