@@ -149,7 +149,10 @@
 
         <textarea name="description" placeholder="Опис товару"></textarea>
 
-        <button type="submit">Зберегти товар</button>
+        <button type="submit" id="product-submit">Зберегти товар</button>
+        <button type="button" id="cancel-edit" hidden>
+          Скасувати редагування
+        </button>
       </form>
 
       <p id="notice" class="notice" role="status" aria-live="polite"></p>
@@ -175,12 +178,13 @@
               <th>Рентабельність</th>
               <th>Валюта</th>
               <th>Статус</th>
+              <th>Дії</th>
             </tr>
           </thead>
 
           <tbody id="products-list">
             <tr>
-              <td colspan="9">Завантаження...</td>
+              <td colspan="10">Завантаження...</td>
             </tr>
           </tbody>
         </table>
@@ -191,6 +195,11 @@
       const form = document.getElementById("product-form");
       const list = document.getElementById("products-list");
       const notice = document.getElementById("notice");
+
+      let editingProductId = null;
+
+      const submitButton = document.getElementById("product-submit");
+      const cancelEditButton = document.getElementById("cancel-edit");
 
       function cell(value) {
         const td = document.createElement("td");
@@ -279,6 +288,30 @@
             cell(product.is_active ? "Активний" : "Неактивний"),
           );
 
+          const actionsCell = document.createElement("td");
+          const editButton = document.createElement("button");
+
+          editButton.type = "button";
+          editButton.textContent = "Редагувати";
+
+          editButton.addEventListener("click", () => {
+            editingProductId = product.id;
+
+            form.elements.name.value = product.name;
+            form.elements.currency.value = product.currency || "USD";
+            form.elements.purchase_cost.value = product.purchase_cost ?? "";
+            form.elements.sale_price.value = product.sale_price ?? "";
+            form.elements.description.value = product.description ?? "";
+
+            submitButton.textContent = "Зберегти зміни";
+            cancelEditButton.hidden = false;
+            notice.textContent = `Редагуємо товар №${product.id}`;
+
+            form.scrollIntoView({ behavior: "smooth", block: "center" });
+          });
+
+          actionsCell.append(editButton);
+          row.append(actionsCell);
           list.append(row);
         }
       }
@@ -363,8 +396,15 @@
         };
 
         try {
-          const response = await fetch("/api/products", {
-            method: "POST",
+          const url =
+            editingProductId === null
+              ? "/api/products"
+              : `/api/products/${editingProductId}`;
+
+          const method = editingProductId === null ? "POST" : "PUT";
+
+          const response = await fetch(url, {
+            method,
             headers: {
               "Content-Type": "application/json",
             },
@@ -383,14 +423,35 @@
             throw new Error(message);
           }
 
+          const wasEditing = editingProductId !== null;
+
           form.reset();
           form.elements.currency.value = "USD";
 
-          notice.textContent = "Товар успішно збережено.";
+          editingProductId = null;
+          submitButton.textContent = "Зберегти товар";
+          cancelEditButton.hidden = true;
+
+          notice.textContent = wasEditing
+            ? "Товар успішно оновлено."
+            : "Товар успішно збережено.";
+
           await loadProducts();
         } catch (error) {
           notice.textContent = error.message;
         }
+      });
+
+      cancelEditButton.addEventListener("click", () => {
+        editingProductId = null;
+
+        form.reset();
+        form.elements.currency.value = "USD";
+
+        submitButton.textContent = "Зберегти товар";
+        cancelEditButton.hidden = true;
+
+        notice.textContent = "Редагування скасовано.";
       });
 
       loadProducts().catch((error) => {
