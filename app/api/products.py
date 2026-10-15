@@ -120,3 +120,42 @@ def create_product(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Не вдалося зберегти товар у базі даних.",
         ) from None
+
+
+@router.put("/{product_id}", response_model=ProductRead)
+def update_product(
+    product_id: int,
+    data: ProductCreate,
+    db: Session = Depends(get_db),
+):
+    product = db.get(Product, product_id)
+
+    if product is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Товар не знайдено.",
+        )
+
+    # Оновлюємо всі поля товару переданими значеннями.
+    for field, value in data.model_dump().items():
+        setattr(product, field, value)
+
+    try:
+        db.commit()
+        db.refresh(product)
+
+        settings = db.get(AppSettings, 1)
+        commission_percent = (
+            settings.commission_percent
+            if settings is not None
+            else Decimal("0.00")
+        )
+
+        return serialize_product(product, commission_percent)
+
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Не вдалося оновити товар у базі даних.",
+        ) from None
