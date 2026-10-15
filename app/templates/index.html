@@ -1,0 +1,65 @@
+
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }}</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <aside class="sidebar">
+        <h2>FunPay AutoBot</h2>
+        <nav>
+            <a class="active" href="/">Головна</a>
+            <a href="#">Товари</a>
+            <a href="#">Чернетки</a>
+            <a href="#">Публікації</a>
+            <a href="#">Налаштування</a>
+        </nav>
+        <div class="sidebar-footer">Версія {{ version }}</div>
+    </aside>
+
+    <main class="content">
+        <header class="topbar">
+            <div>
+                <p class="eyebrow">ПАНЕЛЬ КЕРУВАННЯ</p>
+                <h1>Головна</h1>
+            </div>
+            <span class="status"><span class="dot"></span>{{ status }}</span>
+        </header>
+
+        <section class="welcome">
+            <p class="eyebrow">FUNPAY AUTOBOT</p>
+            <h2>Керуй оголошеннями в одному місці</h2>
+            <p>Тут будуть імпорт товарів, генерація описів,
+               розрахунок цін і керування чергою публікацій.</p>
+        </section>
+
+        <section class="stats">
+            <article class="card">
+                <p>Усього товарів</p>
+                <strong>—</strong>
+                <small>Після підключення бази даних</small>
+            </article>
+            <article class="card">
+                <p>Чернетки</p>
+                <strong>—</strong>
+                <small>Підготовлені оголошення</small>
+            </article>
+            <article class="card">
+                <p>У черзі</p>
+                <strong>—</strong>
+                <small>Заплановані операції</small>
+            </article>
+        </section>
+
+        <section class="card next-step">
+            <h3>Наступний етап</h3>
+            <p>Підключимо PostgreSQL, щоб зберігати товари,
+               налаштування та чернетки між запусками.</p>
+            <span class="tag">База даних ще не підключена</span>
+        </section>
+    </main>
+</body>
+</html>
