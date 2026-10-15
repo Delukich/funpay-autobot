@@ -8,14 +8,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.db.models import Product
+from app.db.models import AppSettings, Product
 from app.db.session import SessionLocal
 from app.services.profit import calculate_profit
 
 router = APIRouter(prefix="/api/products", tags=["Products"])
-
-# Тимчасове значення. Пізніше налаштуємо фактичну комісію.
-COMMISSION_PERCENT = Decimal("0")
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -45,22 +42,29 @@ class ProductRead(ProductCreate):
     model_config = ConfigDict(from_attributes=True)
 
 
-def serialize_product(product: Product) -> ProductRead:
+
+def serialize_product(
+    product: Product,
+    commission_percent: Decimal,
+) -> ProductRead:
     result = ProductRead.model_validate(product)
 
-    # Без обох цін неможливо розрахувати прибуток.
+    # Навіть якщо ціна не вказана, повертаємо актуальну комісію.
+    result = result.model_copy(
+        update={"commission_percent": commission_percent}
+    )
+
     if product.purchase_cost is None or product.sale_price is None:
         return result
 
     profit = calculate_profit(
         purchase_cost=Decimal(str(product.purchase_cost)),
         sale_price=Decimal(str(product.sale_price)),
-        commission_percent=COMMISSION_PERCENT,
+        commission_percent=commission_percent,
     )
 
     return result.model_copy(
         update={
-            "commission_percent": COMMISSION_PERCENT,
             "commission": profit.commission,
             "net_profit": profit.net_profit,
             "profitability_percent": profit.profitability_percent,
@@ -68,12 +72,24 @@ def serialize_product(product: Product) -> ProductRead:
     )
 
 
+
 @router.get("", response_model=list[ProductRead])
 def list_products(db: Session = Depends(get_db)):
+    settings = db.get(AppSettings, 1)
+    commission_percent = (
+        settings.commission_percent
+        if settings is not None
+        else Decimal("0.00")
+    )
+
     statement = select(Product).order_by(Product.id.desc())
     products = db.scalars(statement).all()
 
-    return [serialize_product(product) for product in products]
+    return [
+        serialize_product(product, commission_percent)
+        for product in products
+    ]
+
 
 
 @router.post(
@@ -91,7 +107,13 @@ def create_product(
     try:
         db.commit()
         db.refresh(product)
-        return serialize_product(product)
+        settings = db.get(AppSettings, 1)
+        commission_percent = (
+            settings.commission_percent
+            if settings is not None
+            else Decimal("0.00")
+        )
+        return serialize_product(product, commission_percent)
     except SQLAlchemyError:
         db.rollback()
         raise HTTPException(
