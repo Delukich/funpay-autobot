@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="uk">
 <head>
@@ -6,43 +7,162 @@
     <title>Товари — FunPay AutoBot</title>
     <link rel="stylesheet" href="/static/style.css">
     <style>
-        .products-page { max-width: 1100px; margin: 0 auto; padding: 32px; }
-        .product-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 24px 0; }
-        .product-form input, .product-form textarea, .product-form select { width: 100%; padding: 12px; border: 1px solid #444; border-radius: 8px; background: #202127; color: white; box-sizing: border-box; }
-        .product-form textarea { min-height: 80px; grid-column: 1 / -1; }
-        .product-form button { padding: 12px 18px; border: 0; border-radius: 8px; cursor: pointer; }
-        .product-table { width: 100%; border-collapse: collapse; }
-        .product-table th, .product-table td { padding: 12px; border-bottom: 1px solid #444; text-align: left; }
-        .notice { margin: 12px 0; }
-        @media (max-width: 650px) { .products-page { padding: 16px; } .product-form { grid-template-columns: 1fr; } }
+        .products-page {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 32px;
+        }
+
+        .product-form {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 14px;
+            margin: 24px 0;
+        }
+
+        .product-form input,
+        .product-form textarea {
+            width: 100%;
+            padding: 12px;
+            border: 1px solid #444;
+            border-radius: 8px;
+            background: #202127;
+            color: white;
+            box-sizing: border-box;
+        }
+
+        .product-form textarea {
+            min-height: 80px;
+            grid-column: 1 / -1;
+        }
+
+        .product-form button {
+            padding: 12px 18px;
+            border: 0;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+
+        .product-table {
+            width: 100%;
+            border-collapse: collapse;
+            white-space: nowrap;
+        }
+
+        .product-table th,
+        .product-table td {
+            padding: 12px;
+            border-bottom: 1px solid #444;
+            text-align: left;
+        }
+
+        .notice {
+            margin: 12px 0;
+        }
+
+        .profit-positive {
+            color: #65d995;
+        }
+
+        .profit-negative {
+            color: #ff7777;
+        }
+
+        .commission-note {
+            margin: 12px 0;
+            opacity: 0.8;
+            font-size: 0.9rem;
+        }
+
+        @media (max-width: 650px) {
+            .products-page {
+                padding: 16px;
+            }
+
+            .product-form {
+                grid-template-columns: 1fr;
+            }
+        }
     </style>
 </head>
 <body>
     <main class="products-page">
         <p><a href="/">← На головну</a></p>
+
         <h1>Товари</h1>
         <p>Додавай товари та переглядай записи, збережені в базі даних.</p>
 
         <h2>Додати товар</h2>
+
         <form id="product-form" class="product-form">
-            <input name="name" placeholder="Назва товару" maxlength="200" required>
-            <input name="currency" placeholder="Валюта" value="USD" maxlength="10" required>
-            <input name="purchase_cost" type="number" min="0" step="0.01" placeholder="Собівартість">
-            <input name="sale_price" type="number" min="0" step="0.01" placeholder="Ціна продажу">
-            <textarea name="description" placeholder="Опис товару"></textarea>
+            <input
+                name="name"
+                placeholder="Назва товару"
+                maxlength="200"
+                required
+            >
+
+            <input
+                name="currency"
+                placeholder="Валюта"
+                value="USD"
+                maxlength="10"
+                required
+            >
+
+            <input
+                name="purchase_cost"
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="Собівартість"
+            >
+
+            <input
+                name="sale_price"
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="Ціна продажу"
+            >
+
+            <textarea
+                name="description"
+                placeholder="Опис товару"
+            ></textarea>
+
             <button type="submit">Зберегти товар</button>
         </form>
 
-        <p id="notice" class="notice" role="status"></p>
+        <p id="notice" class="notice" role="status" aria-live="polite"></p>
 
         <h2>Список товарів</h2>
-        <div style="overflow-x:auto">
+
+        <p class="commission-note">
+            Увага: зараз у розрахунках використовується тимчасова комісія 0%.
+            Прибуток не враховує інші можливі витрати.
+        </p>
+
+        <div style="overflow-x: auto">
             <table class="product-table">
                 <thead>
-                    <tr><th>ID</th><th>Назва</th><th>Собівартість</th><th>Ціна</th><th>Валюта</th><th>Статус</th></tr>
+                    <tr>
+                        <th>ID</th>
+                        <th>Назва</th>
+                        <th>Собівартість</th>
+                        <th>Ціна продажу</th>
+                        <th>Комісія</th>
+                        <th>Очікуваний прибуток</th>
+                        <th>Рентабельність</th>
+                        <th>Валюта</th>
+                        <th>Статус</th>
+                    </tr>
                 </thead>
+
                 <tbody id="products-list">
-                    <tr><td colspan="6">Завантаження...</td></tr>
+                    <tr>
+                        <td colspan="9">Завантаження...</td>
+                    </tr>
                 </tbody>
             </table>
         </div>
@@ -59,31 +179,91 @@
             return td;
         }
 
+        function formatMoney(value, currency) {
+            if (value === null || value === undefined || value === "") {
+                return "—";
+            }
+
+            const amount = Number(value);
+
+            if (!Number.isFinite(amount)) {
+                return "—";
+            }
+
+            return `${amount.toFixed(2)} ${currency}`;
+        }
+
+        function formatPercent(value) {
+            if (value === null || value === undefined || value === "") {
+                return "—";
+            }
+
+            const amount = Number(value);
+
+            if (!Number.isFinite(amount)) {
+                return "—";
+            }
+
+            return `${amount.toFixed(2)}%`;
+        }
+
+        function profitCell(value, formatter) {
+            const td = cell(formatter(value));
+
+            if (value !== null && value !== undefined) {
+                const amount = Number(value);
+
+                if (Number.isFinite(amount)) {
+                    td.classList.add(
+                        amount < 0 ? "profit-negative" : "profit-positive"
+                    );
+                }
+            }
+
+            return td;
+        }
+
         async function loadProducts() {
             const response = await fetch("/api/products");
-            if (!response.ok) throw new Error("Не вдалося завантажити товари");
+
+            if (!response.ok) {
+                throw new Error("Не вдалося завантажити товари.");
+            }
 
             const products = await response.json();
             list.replaceChildren();
 
             if (!products.length) {
                 const row = document.createElement("tr");
-                row.append(cell("Товарів поки немає"));
-                row.firstChild.colSpan = 6;
+                const emptyCell = cell("Товарів поки немає");
+                emptyCell.colSpan = 9;
+                row.append(emptyCell);
                 list.append(row);
                 return;
             }
 
             for (const product of products) {
+                const currency = product.currency || "USD";
                 const row = document.createElement("tr");
+
                 row.append(
                     cell(product.id),
                     cell(product.name),
-                    cell(product.purchase_cost),
-                    cell(product.sale_price),
-                    cell(product.currency),
+                    cell(formatMoney(product.purchase_cost, currency)),
+                    cell(formatMoney(product.sale_price, currency)),
+                    cell(formatMoney(product.commission, currency)),
+                    profitCell(
+                        product.net_profit,
+                        value => formatMoney(value, currency)
+                    ),
+                    profitCell(
+                        product.profitability_percent,
+                        formatPercent
+                    ),
+                    cell(currency),
                     cell(product.is_active ? "Активний" : "Неактивний")
                 );
+
                 list.append(row);
             }
         }
@@ -93,6 +273,7 @@
             notice.textContent = "Зберігаємо...";
 
             const data = new FormData(form);
+
             const payload = {
                 name: data.get("name").trim(),
                 currency: data.get("currency").trim(),
@@ -105,17 +286,26 @@
             try {
                 const response = await fetch("/api/products", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
                     body: JSON.stringify(payload)
                 });
 
                 const result = await response.json();
+
                 if (!response.ok) {
-                    throw new Error(result.detail || "Не вдалося зберегти товар");
+                    const detail = result.detail;
+                    const message = typeof detail === "string"
+                        ? detail
+                        : "Перевір введені дані та спробуй ще раз.";
+
+                    throw new Error(message);
                 }
 
                 form.reset();
                 form.elements.currency.value = "USD";
+
                 notice.textContent = "Товар успішно збережено.";
                 await loadProducts();
             } catch (error) {
@@ -126,6 +316,12 @@
         loadProducts().catch(error => {
             notice.textContent = error.message;
             list.replaceChildren();
+
+            const row = document.createElement("tr");
+            const errorCell = cell("Не вдалося завантажити товари.");
+            errorCell.colSpan = 9;
+            row.append(errorCell);
+            list.append(row);
         });
     </script>
 </body>

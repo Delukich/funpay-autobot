@@ -1,3 +1,4 @@
+
 from collections.abc import Generator
 from decimal import Decimal
 
@@ -9,8 +10,12 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Product
 from app.db.session import SessionLocal
+from app.services.profit import calculate_profit
 
 router = APIRouter(prefix="/api/products", tags=["Products"])
+
+# Тимчасове значення. Пізніше налаштуємо фактичну комісію.
+COMMISSION_PERCENT = Decimal("0")
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -32,13 +37,43 @@ class ProductCreate(BaseModel):
 
 class ProductRead(ProductCreate):
     id: int
+    commission_percent: Decimal | None = None
+    commission: Decimal | None = None
+    net_profit: Decimal | None = None
+    profitability_percent: Decimal | None = None
+
     model_config = ConfigDict(from_attributes=True)
+
+
+def serialize_product(product: Product) -> ProductRead:
+    result = ProductRead.model_validate(product)
+
+    # Без обох цін неможливо розрахувати прибуток.
+    if product.purchase_cost is None or product.sale_price is None:
+        return result
+
+    profit = calculate_profit(
+        purchase_cost=Decimal(str(product.purchase_cost)),
+        sale_price=Decimal(str(product.sale_price)),
+        commission_percent=COMMISSION_PERCENT,
+    )
+
+    return result.model_copy(
+        update={
+            "commission_percent": COMMISSION_PERCENT,
+            "commission": profit.commission,
+            "net_profit": profit.net_profit,
+            "profitability_percent": profit.profitability_percent,
+        }
+    )
 
 
 @router.get("", response_model=list[ProductRead])
 def list_products(db: Session = Depends(get_db)):
     statement = select(Product).order_by(Product.id.desc())
-    return db.scalars(statement).all()
+    products = db.scalars(statement).all()
+
+    return [serialize_product(product) for product in products]
 
 
 @router.post(
@@ -56,7 +91,7 @@ def create_product(
     try:
         db.commit()
         db.refresh(product)
-        return product
+        return serialize_product(product)
     except SQLAlchemyError:
         db.rollback()
         raise HTTPException(
