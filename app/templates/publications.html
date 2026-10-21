@@ -1,0 +1,322 @@
+﻿<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Публікації — FunPay AutoBot</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <style>
+        .pub-container { max-width: 1200px; margin: 0 auto; padding: 24px; }
+        .pub-panel { padding: 20px; margin-bottom: 24px; border: 1px solid #ddd; border-radius: 10px; }
+        .pub-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: end; }
+        .pub-form label { display: block; margin-bottom: 6px; }
+        .pub-form input, .pub-form select { box-sizing: border-box; width: 100%; padding: 10px; }
+        .pub-form button, .pub-action { padding: 9px 14px; cursor: pointer; }
+        .pub-table-wrap { overflow-x: auto; }
+        .pub-table { width: 100%; border-collapse: collapse; }
+        .pub-table th, .pub-table td { padding: 12px; border-bottom: 1px solid #ddd; text-align: left; }
+        .pub-message { margin: 12px 0; }
+        .pub-error { color: #b42318; }
+        .pub-success { color: #067647; }
+        .pub-muted { color: #667085; }
+        .pub-status { font-weight: 600; }
+    </style>
+</head>
+<body>
+    <main class="pub-container">
+        <h1>Керування публікаціями</h1>
+        <nav style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:24px">
+            <a href="/">Головна</a>
+            <a href="/products">Товари</a>
+            <a href="/drafts">Чернетки</a>
+            <a href="/publications">Публікації</a>
+        </nav>
+
+        <section class="pub-panel">
+            <h2>Створити завдання</h2>
+            <p class="pub-muted">
+                Можна запланувати готову чернетку або додати її до черги.
+                Саме створення завдання не публікує товар на FunPay.
+            </p>
+            <form id="publication-form" class="pub-form">
+                <div>
+                    <label for="draft-id">Готова чернетка</label>
+                    <select id="draft-id" required>
+                        <option value="">Завантаження чернеток...</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="scheduled-at">Час публікації (необов'язково)</label>
+                    <input id="scheduled-at" type="datetime-local">
+                </div>
+                <button type="submit">Створити завдання</button>
+            </form>
+            <div id="form-message" class="pub-message" role="status"></div>
+        </section>
+
+        <section class="pub-panel">
+            <h2>Черга та історія</h2>
+            <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px">
+                <label for="status-filter">Статус:</label>
+                <select id="status-filter">
+                    <option value="">Усі статуси</option>
+                    <option value="pending">Очікує</option>
+                    <option value="processing">Виконується</option>
+                    <option value="published">Опубліковано</option>
+                    <option value="failed">Помилка</option>
+                    <option value="cancelled">Скасовано</option>
+                </select>
+                <button id="refresh-button" type="button">Оновити</button>
+            </div>
+            <div id="list-message" class="pub-message" role="status"></div>
+            <div class="pub-table-wrap">
+                <table class="pub-table">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Чернетка</th>
+                            <th>Статус</th>
+                            <th>Заплановано</th>
+                            <th>Створено</th>
+                            <th>Результат</th>
+                            <th>Дія</th>
+                        </tr>
+                    </thead>
+                    <tbody id="publications-body">
+                        <tr><td colspan="7">Завантаження...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <script>
+    const form = document.getElementById("publication-form");
+    const draftSelect = document.getElementById("draft-id");
+    const scheduledInput = document.getElementById("scheduled-at");
+    const statusFilter = document.getElementById("status-filter");
+    const body = document.getElementById("publications-body");
+    const formMessage = document.getElementById("form-message");
+    const listMessage = document.getElementById("list-message");
+
+    const statusNames = {
+        pending: "Очікує",
+        processing: "Виконується",
+        published: "Опубліковано",
+        failed: "Помилка",
+        cancelled: "Скасовано"
+    };
+
+    function escapeHtml(value) {
+        return String(value ?? "").replace(/[&<>"']/g, char => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;"
+        })[char]);
+    }
+
+    function showMessage(element, message, isError = false) {
+        element.textContent = message;
+        element.className = "pub-message " +
+            (isError ? "pub-error" : "pub-success");
+    }
+
+    function formatDate(value) {
+        if (!value) return "—";
+        const date = new Date(value);
+        return Number.isNaN(date.getTime())
+            ? value
+            : date.toLocaleString("uk-UA");
+    }
+
+    async function apiRequest(url, options = {}) {
+        const response = await fetch(url, {
+            ...options,
+            headers: {
+                "Content-Type": "application/json",
+                ...(options.headers || {})
+            }
+        });
+
+        if (!response.ok) {
+            let message = `Помилка HTTP ${response.status}`;
+            try {
+                const data = await response.json();
+                message = data.detail || message;
+            } catch (_) {}
+            throw new Error(message);
+        }
+
+        if (response.status === 204) return null;
+        return response.json();
+    }
+
+    async function loadDrafts() {
+        draftSelect.innerHTML = '<option value="">Завантаження...</option>';
+
+        try {
+            const drafts = await apiRequest("/api/drafts");
+            const readyDrafts = drafts.filter(draft => draft.status === "ready");
+
+            draftSelect.innerHTML = "";
+
+            if (readyDrafts.length === 0) {
+                draftSelect.innerHTML =
+                    '<option value="">Немає готових чернеток</option>';
+                draftSelect.disabled = true;
+                return;
+            }
+
+            draftSelect.disabled = false;
+            draftSelect.innerHTML =
+                '<option value="">Оберіть чернетку</option>';
+
+            for (const draft of readyDrafts) {
+                const option = document.createElement("option");
+                option.value = draft.id;
+                option.textContent = `#${draft.id} — ${draft.title}`;
+                draftSelect.appendChild(option);
+            }
+        } catch (error) {
+            draftSelect.innerHTML =
+                '<option value="">Не вдалося завантажити чернетки</option>';
+            draftSelect.disabled = true;
+            showMessage(formMessage, error.message, true);
+        }
+    }
+
+    async function loadPublications() {
+        body.innerHTML =
+            '<tr><td colspan="7">Завантаження...</td></tr>';
+        listMessage.textContent = "";
+
+        try {
+            const params = new URLSearchParams();
+            if (statusFilter.value) {
+                params.set("status", statusFilter.value);
+            }
+
+            const query = params.toString();
+            const url = "/api/publications" + (query ? `?${query}` : "");
+            const publications = await apiRequest(url);
+
+            if (publications.length === 0) {
+                body.innerHTML =
+                    '<tr><td colspan="7">Завдань поки немає.</td></tr>';
+                return;
+            }
+
+            const rows = await Promise.all(publications.map(async publication => {
+                let draftTitle = `Чернетка #${publication.draft_id}`;
+
+                try {
+                    const draft = await apiRequest(
+                        `/api/drafts/${publication.draft_id}`
+                    );
+                    draftTitle = draft.title || draftTitle;
+                } catch (_) {}
+
+                const result = publication.external_url
+                    ? `<a href="${escapeHtml(publication.external_url)}" target="_blank" rel="noopener noreferrer">Відкрити</a>`
+                    : publication.error_message
+                        ? escapeHtml(publication.error_message)
+                        : "—";
+
+                const cancelButton = publication.status === "pending"
+                    ? `<button class="pub-action" data-cancel-id="${publication.id}">Скасувати</button>`
+                    : "—";
+
+                return `<tr>
+                    <td>${publication.id}</td>
+                    <td>${escapeHtml(draftTitle)}</td>
+                    <td class="pub-status">${escapeHtml(statusNames[publication.status] || publication.status)}</td>
+                    <td>${escapeHtml(formatDate(publication.scheduled_at))}</td>
+                    <td>${escapeHtml(formatDate(publication.created_at))}</td>
+                    <td>${result}</td>
+                    <td>${cancelButton}</td>
+                </tr>`;
+            }));
+
+            body.innerHTML = rows.join("");
+        } catch (error) {
+            body.innerHTML =
+                '<tr><td colspan="7">Не вдалося завантажити список.</td></tr>';
+            showMessage(listMessage, error.message, true);
+        }
+    }
+
+    form.addEventListener("submit", async event => {
+        event.preventDefault();
+        showMessage(formMessage, "Створення завдання...");
+
+        const draftId = Number(draftSelect.value);
+        if (!draftId) {
+            showMessage(formMessage, "Оберіть готову чернетку.", true);
+            return;
+        }
+
+        const payload = { draft_id: draftId };
+        if (scheduledInput.value) {
+            const scheduledDate = new Date(scheduledInput.value);
+            if (scheduledDate <= new Date()) {
+                showMessage(
+                    formMessage,
+                    "Оберіть час у майбутньому.",
+                    true
+                );
+                return;
+            }
+            payload.scheduled_at = scheduledDate.toISOString();
+        }
+
+        try {
+            const publication = await apiRequest("/api/publications", {
+                method: "POST",
+                body: JSON.stringify(payload)
+            });
+
+            showMessage(
+                formMessage,
+                `Завдання #${publication.id} створено. Статус: ${statusNames[publication.status] || publication.status}.`
+            );
+            form.reset();
+            await Promise.all([loadDrafts(), loadPublications()]);
+        } catch (error) {
+            showMessage(formMessage, error.message, true);
+        }
+    });
+
+    body.addEventListener("click", async event => {
+        const button = event.target.closest("[data-cancel-id]");
+        if (!button) return;
+
+        const id = button.dataset.cancelId;
+        if (!confirm(`Скасувати завдання #${id}?`)) return;
+
+        button.disabled = true;
+        try {
+            await apiRequest(`/api/publications/${id}/cancel`, {
+                method: "PATCH"
+            });
+            showMessage(listMessage, `Завдання #${id} скасовано.`);
+            await loadPublications();
+        } catch (error) {
+            showMessage(listMessage, error.message, true);
+            button.disabled = false;
+        }
+    });
+
+    statusFilter.addEventListener("change", loadPublications);
+    document.getElementById("refresh-button")
+        .addEventListener("click", () => {
+            loadDrafts();
+            loadPublications();
+        });
+
+    loadDrafts();
+    loadPublications();
+    </script>
+</body>
+</html>

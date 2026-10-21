@@ -198,3 +198,20 @@ def delete_draft(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Не вдалося видалити чернетку.",
         ) from None
+
+
+
+@router.get("/{draft_id}")
+def get_draft_by_id(
+    draft_id: int,
+    db: Session = Depends(get_db),
+):
+    draft = db.get(ListingDraft, draft_id)
+
+    if draft is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Чернетку не знайдено.",
+        )
+
+    return draft
