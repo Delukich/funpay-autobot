@@ -1,199 +1,560 @@
-
-<!DOCTYPE html>
+<!doctype html>
 <html lang="uk">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Чернетки — FunPay AutoBot</title>
-    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/style.css" />
     <style>
-        main { max-width: 1000px; margin: auto; padding: 28px; }
-        form { display: grid; gap: 12px; margin: 24px 0; }
-        input, select, textarea, button {
-            box-sizing: border-box;
-            width: 100%;
-            padding: 12px;
-            border-radius: 8px;
-        }
-        input, select, textarea {
-            background: #202127;
-            color: white;
-            border: 1px solid #444;
-        }
-        textarea { min-height: 140px; }
-        button { cursor: pointer; }
-        article { border: 1px solid #444; border-radius: 10px;
-                  padding: 16px; margin: 12px 0; }
-        .muted { opacity: .7; }
+      main {
+        max-width: 1000px;
+        margin: auto;
+        padding: 28px;
+      }
+
+      form {
+        display: grid;
+        gap: 12px;
+        margin: 24px 0;
+      }
+
+      input,
+      select,
+      textarea,
+      button {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 12px;
+        border-radius: 8px;
+      }
+
+      input,
+      select,
+      textarea {
+        background: #202127;
+        color: white;
+        border: 1px solid #444;
+      }
+
+      textarea {
+        min-height: 140px;
+        resize: vertical;
+      }
+
+      button {
+        cursor: pointer;
+      }
+
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.6;
+      }
+
+      article {
+        border: 1px solid #444;
+        border-radius: 10px;
+        padding: 16px;
+        margin: 12px 0;
+      }
+
+      article h3 {
+        overflow-wrap: anywhere;
+      }
+
+      .muted {
+        opacity: 0.7;
+      }
+
+      .actions {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 12px;
+      }
+
+      .actions button {
+        width: auto;
+      }
+
+      .danger {
+        border: 1px solid #a94442;
+      }
+
+      .description {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+
+      .filters {
+        display: grid;
+        gap: 10px;
+        margin: 16px 0 24px;
+        padding: 16px;
+        border: 1px solid #444;
+        border-radius: 10px;
+      }
+
+      #results-count {
+        margin: 12px 0;
+      }
+
+      #message {
+        min-height: 1.5em;
+      }
     </style>
-</head>
-<body>
-<main>
-    <p><a href="/">← Головна</a> · <a href="/products">Товари</a></p>
-    <h1>Чернетки оголошень</h1>
-    <p class="muted">Створюй і зберігай тексти перед публікацією.</p>
+  </head>
+  <body>
+    <main>
+      <p><a href="/">← Головна</a> · <a href="/products">Товари</a></p>
 
-    <h2>Нова чернетка</h2>
-    <form id="draft-form">
+      <h1>Чернетки оголошень</h1>
+      <p class="muted">
+        Створюй, редагуй і готуй тексти оголошень до публікації.
+      </p>
+
+      <h2 id="form-heading">Нова чернетка</h2>
+
+      <form id="draft-form">
+        <label for="product">Товар</label>
         <select id="product" name="product_id" required>
-            <option value="">Завантаження товарів...</option>
+          <option value="">Завантаження товарів...</option>
         </select>
-        <input name="title" maxlength="200"
-               placeholder="Заголовок оголошення" required>
-        <textarea name="description"
-                  placeholder="Опис оголошення" required></textarea>
-        <button type="submit">Зберегти чернетку</button>
-    </form>
 
-    <p id="message" role="status"></p>
+        <label for="title">Заголовок</label>
+        <input
+          id="title"
+          name="title"
+          maxlength="200"
+          placeholder="Заголовок оголошення"
+          required
+        />
 
-    <h2>Збережені чернетки</h2>
-    <section id="draft-list">Завантаження...</section>
-</main>
+        <label for="description">Опис</label>
+        <textarea
+          id="description"
+          name="description"
+          placeholder="Опис оголошення"
+          required
+        ></textarea>
 
-<script>
-const form = document.getElementById("draft-form");
-const productSelect = document.getElementById("product");
-const draftList = document.getElementById("draft-list");
-const message = document.getElementById("message");
+        <div class="actions">
+          <button id="save-button" type="submit">Зберегти чернетку</button>
+          <button id="cancel-button" type="button" hidden>
+            Скасувати редагування
+          </button>
+        </div>
+      </form>
 
-async function requestJson(url, options) {
-    const response = await fetch(url, options);
-    const data = await response.json();
-    if (!response.ok) {
-        throw new Error(data.detail || "Сталася помилка.");
-    }
-    return data;
-}
+      <p id="message" role="status" aria-live="polite"></p>
 
-async function loadProducts() {
-    const products = await requestJson("/api/products");
-    productSelect.replaceChildren();
+      <h2>Збережені чернетки</h2>
 
-    const placeholder = document.createElement("option");
-    placeholder.value = "";
-    placeholder.textContent = products.length
-        ? "Обери товар" : "Спочатку додай товар";
-    productSelect.append(placeholder);
+      <div class="filters">
+        <label for="search">Пошук за заголовком та описом</label>
+        <input
+          id="search"
+          type="search"
+          placeholder="Введи пошуковий запит..."
+        />
 
-    for (const product of products) {
-        const option = document.createElement("option");
-        option.value = product.id;
-        option.textContent = `${product.name} (#${product.id})`;
-        productSelect.append(option);
-    }
-}
+        <label for="status-filter">Статус</label>
+        <select id="status-filter">
+          <option value="">Усі статуси</option>
+          <option value="draft">Чернетка</option>
+          <option value="ready">Готова</option>
+          <option value="published">Опублікована</option>
+        </select>
 
-async function loadDrafts() {
-    const drafts = await requestJson("/api/drafts");
-    draftList.replaceChildren();
+        <label for="product-filter">Товар</label>
+        <select id="product-filter">
+          <option value="">Усі товари</option>
+        </select>
 
-    if (!drafts.length) {
-        draftList.textContent = "Чернеток поки немає.";
-        return;
-    }
+        <button id="reset-filters" type="button">Скинути фільтри</button>
+      </div>
 
-    for (const draft of drafts) {
-        const article = document.createElement("article");
-        const title = document.createElement("h3");
-        const description = document.createElement("p");
-        const meta = document.createElement("p");
+      <p id="results-count" class="muted"></p>
+      <section id="draft-list">Завантаження...</section>
+    </main>
 
-        title.textContent = draft.title;
-        description.textContent = draft.description;
-        meta.textContent =
-            `Товар №${draft.product_id} · Статус: ${draft.status}`;
-        meta.className = "muted";
+    <script>
+      const form = document.getElementById("draft-form");
+      const productSelect = document.getElementById("product");
+      const titleInput = document.getElementById("title");
+      const descriptionInput = document.getElementById("description");
+      const draftList = document.getElementById("draft-list");
+      const message = document.getElementById("message");
+      const formHeading = document.getElementById("form-heading");
+      const saveButton = document.getElementById("save-button");
+      const cancelButton = document.getElementById("cancel-button");
+      const searchInput = document.getElementById("search");
+      const statusFilter = document.getElementById("status-filter");
+      const productFilter = document.getElementById("product-filter");
+      const resetFiltersButton = document.getElementById("reset-filters");
+      const resultsCount = document.getElementById("results-count");
 
-        const editButton = document.createElement("button");
-editButton.textContent = "Редагувати";
+      let draftsCache = [];
 
-editButton.addEventListener("click", async () => {
-    const newTitle = prompt("Новий заголовок:", draft.title);
+      let editingDraftId = null;
+      let isSaving = false;
+      let productsById = new Map();
 
-    if (newTitle === null) return;
+      async function requestJson(url, options = {}) {
+        const response = await fetch(url, options);
 
-    const cleanTitle = newTitle.trim();
+        if (response.status === 204) {
+          if (!response.ok) {
+            throw new Error("Не вдалося виконати операцію.");
+          }
+          return null;
+        }
 
-    if (!cleanTitle) {
-        alert("Заголовок не може бути порожнім.");
-        return;
-    }
+        const contentType = response.headers.get("content-type") || "";
+        let data = null;
 
-    const newDescription = prompt(
-        "Новий опис:",
-        draft.description
-    );
+        if (contentType.includes("application/json")) {
+          data = await response.json();
+        }
 
-    if (newDescription === null) return;
+        if (!response.ok) {
+          const detail = data?.detail;
+          const errorMessage = Array.isArray(detail)
+            ? detail.map((item) => item.msg).join("; ")
+            : detail;
 
-    const cleanDescription = newDescription.trim();
+          throw new Error(errorMessage || "Сталася помилка.");
+        }
 
-    if (!cleanDescription) {
-        alert("Опис не може бути порожнім.");
-        return;
-    }
+        return data;
+      }
 
-    try {
-        await requestJson(`/api/drafts/${draft.id}`, {
-            method: "PUT",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-                title: cleanTitle,
-                description: cleanDescription
-            })
-        });
+      function setMessage(text) {
+        message.textContent = text;
+      }
 
-        message.textContent = "Чернетку оновлено.";
-        await loadDrafts();
-    } catch (error) {
-        message.textContent = error.message;
-    }
-});
+      function setFormBusy(busy) {
+        isSaving = busy;
+        saveButton.disabled = busy;
+        cancelButton.disabled = busy;
+        productSelect.disabled = busy || editingDraftId !== null;
+        titleInput.disabled = busy;
+        descriptionInput.disabled = busy;
 
-article.append(title, description, meta, editButton);
-draftList.append(article);
-    }
-}
+        saveButton.textContent = busy
+          ? "Зберігаємо..."
+          : editingDraftId === null
+            ? "Зберегти чернетку"
+            : "Зберегти зміни";
+      }
 
-form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    message.textContent = "Зберігаємо...";
-
-    const data = new FormData(form);
-    const payload = {
-        product_id: Number(data.get("product_id")),
-        title: data.get("title").trim(),
-        description: data.get("description").trim()
-    };
-
-    try {
-        await requestJson("/api/drafts", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify(payload)
-        });
-
+      function resetForm() {
+        editingDraftId = null;
         form.reset();
-        message.textContent = "Чернетку збережено.";
-        await loadDrafts();
-    } catch (error) {
-        message.textContent = error.message;
-    }
-});
 
-async function init() {
-    try {
-        await loadProducts();
-        await loadDrafts();
-    } catch (error) {
-        message.textContent = error.message;
-    }
-}
+        formHeading.textContent = "Нова чернетка";
+        cancelButton.hidden = true;
+        productSelect.disabled = false;
 
-init();
-</script>
-</body>
+        setFormBusy(false);
+      }
+
+      function startEditing(draft) {
+        editingDraftId = draft.id;
+
+        formHeading.textContent = `Редагування чернетки №${draft.id}`;
+        productSelect.value = String(draft.product_id);
+        titleInput.value = draft.title;
+        descriptionInput.value = draft.description;
+
+        // Товар уже пов'язаний із чернеткою — змінювати його
+        // під час звичайного редагування не дозволяємо.
+        productSelect.disabled = true;
+        cancelButton.hidden = false;
+
+        setFormBusy(false);
+        titleInput.focus();
+        setMessage(`Редагуємо чернетку №${draft.id}.`);
+        form.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+
+      async function loadProducts() {
+        const products = await requestJson("/api/products");
+
+        productsById = new Map(
+          products.map((product) => [Number(product.id), product]),
+        );
+
+        productSelect.replaceChildren();
+        productFilter.replaceChildren();
+
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = products.length
+          ? "Обери товар"
+          : "Спочатку додай товар";
+        productSelect.append(placeholder);
+
+        const allProducts = document.createElement("option");
+        allProducts.value = "";
+        allProducts.textContent = "Усі товари";
+        productFilter.append(allProducts);
+
+        for (const product of products) {
+          const option = document.createElement("option");
+          option.value = String(product.id);
+          option.textContent = `${product.name} (#${product.id})`;
+          productSelect.append(option);
+
+          const filterOption = document.createElement("option");
+          filterOption.value = String(product.id);
+          filterOption.textContent = `${product.name} (#${product.id})`;
+          productFilter.append(filterOption);
+        }
+
+        productSelect.disabled = products.length === 0;
+      }
+
+      async function loadDrafts() {
+        draftsCache = await requestJson("/api/drafts");
+        renderDrafts();
+      }
+
+      function renderDrafts() {
+        const query = searchInput.value.trim().toLocaleLowerCase("uk");
+        const selectedStatus = statusFilter.value;
+        const selectedProduct = productFilter.value;
+
+        const filteredDrafts = draftsCache.filter((draft) => {
+          const text = `${draft.title} ${draft.description}`.toLocaleLowerCase(
+            "uk",
+          );
+
+          const matchesSearch = text.includes(query);
+          const matchesStatus =
+            !selectedStatus || draft.status === selectedStatus;
+          const matchesProduct =
+            !selectedProduct || String(draft.product_id) === selectedProduct;
+
+          return matchesSearch && matchesStatus && matchesProduct;
+        });
+
+        draftList.replaceChildren();
+
+        resultsCount.textContent = `Показано ${filteredDrafts.length} із ${draftsCache.length} чернеток`;
+
+        if (!filteredDrafts.length) {
+          draftList.textContent = draftsCache.length
+            ? "За заданими умовами нічого не знайдено."
+            : "Чернеток поки немає.";
+          return;
+        }
+
+        for (const draft of filteredDrafts) {
+          const article = document.createElement("article");
+          const title = document.createElement("h3");
+          const description = document.createElement("p");
+          const meta = document.createElement("p");
+          const actions = document.createElement("div");
+          const editButton = document.createElement("button");
+          const statusButton = document.createElement("button");
+          const deleteButton = document.createElement("button");
+
+          const product = productsById.get(Number(draft.product_id));
+          const productName = product
+            ? product.name
+            : `Товар №${draft.product_id} (не знайдено)`;
+
+          const statusLabels = {
+            draft: "Чернетка",
+            ready: "Готова",
+            published: "Опублікована",
+          };
+
+          title.textContent = draft.title;
+          description.textContent = draft.description;
+          description.className = "description";
+
+          meta.textContent =
+            `${productName} · Статус: ` +
+            `${statusLabels[draft.status] || draft.status} · ID: ${draft.id}`;
+          meta.className = "muted";
+
+          editButton.type = "button";
+          editButton.textContent = "Редагувати";
+          editButton.addEventListener("click", () => {
+            if (!isSaving) startEditing(draft);
+          });
+
+          statusButton.type = "button";
+          statusButton.textContent =
+            draft.status === "ready"
+              ? "Повернути в чернетки"
+              : "Позначити як готову";
+
+          statusButton.disabled =
+            draft.status !== "draft" && draft.status !== "ready";
+
+          statusButton.addEventListener("click", async () => {
+            if (isSaving || statusButton.disabled) return;
+
+            statusButton.disabled = true;
+
+            const newStatus = draft.status === "draft" ? "ready" : "draft";
+
+            try {
+              await requestJson(`/api/drafts/${draft.id}/status`, {
+                method: "PATCH",
+                headers: {
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({ status: newStatus }),
+              });
+
+              await loadDrafts();
+              setMessage(
+                newStatus === "ready"
+                  ? "Чернетку позначено як готову."
+                  : "Чернетку повернуто до чернеток.",
+              );
+            } catch (error) {
+              setMessage(error.message);
+              statusButton.disabled = false;
+            }
+          });
+
+          deleteButton.type = "button";
+          deleteButton.textContent = "Видалити";
+          deleteButton.className = "danger";
+
+          deleteButton.addEventListener("click", async () => {
+            if (isSaving) return;
+
+            if (
+              !confirm(
+                `Видалити чернетку «${draft.title}»?\n` +
+                  "Цю дію не можна скасувати.",
+              )
+            ) {
+              return;
+            }
+
+            deleteButton.disabled = true;
+            setMessage(`Видаляємо чернетку №${draft.id}...`);
+
+            try {
+              await requestJson(`/api/drafts/${draft.id}`, {
+                method: "DELETE",
+              });
+
+              if (editingDraftId === draft.id) {
+                resetForm();
+              }
+
+              await loadDrafts();
+              setMessage(`Чернетку №${draft.id} видалено.`);
+            } catch (error) {
+              setMessage(error.message);
+              deleteButton.disabled = false;
+            }
+          });
+
+          actions.className = "actions";
+          actions.append(editButton, statusButton, deleteButton);
+          article.append(title, description, meta, actions);
+          draftList.append(article);
+        }
+      }
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        if (isSaving) return;
+
+        const cleanTitle = titleInput.value.trim();
+        const cleanDescription = descriptionInput.value.trim();
+
+        if (!cleanTitle || !cleanDescription) {
+          setMessage("Заповни заголовок та опис.");
+          return;
+        }
+
+        if (cleanTitle.length > 200) {
+          setMessage("Заголовок не може перевищувати 200 символів.");
+          return;
+        }
+
+        const isEditing = editingDraftId !== null;
+        const url = isEditing ? `/api/drafts/${editingDraftId}` : "/api/drafts";
+
+        const payload = isEditing
+          ? {
+              title: cleanTitle,
+              description: cleanDescription,
+            }
+          : {
+              product_id: Number(productSelect.value),
+              title: cleanTitle,
+              description: cleanDescription,
+            };
+
+        if (!isEditing && !payload.product_id) {
+          setMessage("Спочатку обери товар.");
+          return;
+        }
+
+        setFormBusy(true);
+        setMessage(isEditing ? "Зберігаємо зміни..." : "Створюємо чернетку...");
+
+        try {
+          await requestJson(url, {
+            method: isEditing ? "PUT" : "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(payload),
+          });
+
+          resetForm();
+          await loadDrafts();
+
+          setMessage(
+            isEditing ? "Зміни чернетки збережено." : "Чернетку створено.",
+          );
+        } catch (error) {
+          setMessage(error.message);
+          setFormBusy(false);
+        }
+      });
+
+      cancelButton.addEventListener("click", () => {
+        if (isSaving) return;
+
+        resetForm();
+        setMessage("Редагування скасовано.");
+      });
+
+      searchInput.addEventListener("input", renderDrafts);
+      statusFilter.addEventListener("change", renderDrafts);
+      productFilter.addEventListener("change", renderDrafts);
+
+      resetFiltersButton.addEventListener("click", () => {
+        searchInput.value = "";
+        statusFilter.value = "";
+        productFilter.value = "";
+        renderDrafts();
+      });
+
+      async function init() {
+        try {
+          await loadProducts();
+          await loadDrafts();
+        } catch (error) {
+          setMessage(`Не вдалося завантажити дані: ${error.message}`);
+          draftList.textContent = "Не вдалося завантажити чернетки.";
+        }
+      }
+
+      init();
+    </script>
+  </body>
 </html>

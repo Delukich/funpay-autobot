@@ -1,8 +1,9 @@
 
 from collections.abc import Generator
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -25,16 +26,52 @@ class DraftCreate(BaseModel):
     product_id: int = Field(gt=0)
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(min_length=1)
-    status: str = "draft"
 
+    @field_validator("title", "description", mode="before")
+    @classmethod
+    def strip_text(cls, value: str) -> str:
+        if not isinstance(value, str):
+            raise ValueError("Поле повинно містити текст.")
 
-class DraftRead(DraftCreate):
-    id: int
-    model_config = ConfigDict(from_attributes=True)
+        value = value.strip()
+
+        if not value:
+            raise ValueError("Поле не може бути порожнім.")
+
+        return value
+
 
 class DraftUpdate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(min_length=1)
+
+    @field_validator("title", "description", mode="before")
+    @classmethod
+    def strip_text(cls, value: str) -> str:
+        if not isinstance(value, str):
+            raise ValueError("Поле повинно містити текст.")
+
+        value = value.strip()
+
+        if not value:
+            raise ValueError("Поле не може бути порожнім.")
+
+        return value
+
+
+class DraftStatusUpdate(BaseModel):
+    status: Literal["draft", "ready"]
+
+
+class DraftRead(BaseModel):
+    id: int
+    product_id: int
+    title: str
+    description: str
+    status: str
+
+    model_config = ConfigDict(from_attributes=True)
+
 
 @router.get("", response_model=list[DraftRead])
 def list_drafts(db: Session = Depends(get_db)):
@@ -52,9 +89,10 @@ def create_draft(
     db: Session = Depends(get_db),
 ):
     product = db.get(Product, data.product_id)
+
     if product is None:
         raise HTTPException(
-            status_code=404,
+            status_code=status.HTTP_404_NOT_FOUND,
             detail="Товар не знайдено.",
         )
 
@@ -73,7 +111,7 @@ def create_draft(
     except SQLAlchemyError:
         db.rollback()
         raise HTTPException(
-            status_code=500,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Не вдалося зберегти чернетку.",
         ) from None
 
@@ -88,7 +126,7 @@ def update_draft(
 
     if draft is None:
         raise HTTPException(
-            status_code=404,
+            status_code=status.HTTP_404_NOT_FOUND,
             detail="Чернетку не знайдено.",
         )
 
@@ -102,6 +140,61 @@ def update_draft(
     except SQLAlchemyError:
         db.rollback()
         raise HTTPException(
-            status_code=500,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Не вдалося оновити чернетку.",
+        ) from None
+
+
+@router.patch("/{draft_id}/status", response_model=DraftRead)
+def update_draft_status(
+    draft_id: int,
+    data: DraftStatusUpdate,
+    db: Session = Depends(get_db),
+):
+    draft = db.get(ListingDraft, draft_id)
+
+    if draft is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Чернетку не знайдено.",
+        )
+
+    draft.status = data.status
+
+    try:
+        db.commit()
+        db.refresh(draft)
+        return draft
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Не вдалося змінити статус чернетки.",
+        ) from None
+
+
+@router.delete(
+    "/{draft_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_draft(
+    draft_id: int,
+    db: Session = Depends(get_db),
+):
+    draft = db.get(ListingDraft, draft_id)
+
+    if draft is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Чернетку не знайдено.",
+        )
+
+    try:
+        db.delete(draft)
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Не вдалося видалити чернетку.",
         ) from None
