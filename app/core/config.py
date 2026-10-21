@@ -1,3 +1,4 @@
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -7,6 +8,10 @@ class Settings(BaseSettings):
     DB_NAME: str = "funpay_autobot"
     DB_USER: str = "funpay_app"
     DB_PASSWORD: str
+
+    PUBLICATION_WORKER_ENABLED: bool = False
+    PUBLICATION_WORKER_INTERVAL_SECONDS: int = 10
+    PUBLICATION_WORKER_BATCH_SIZE: int = 10
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -10,6 +10,32 @@ from app.api.products import router as products_router
 from app.api.publications import router as publications_router
 from app.api.settings import router as settings_router
 
+import asyncio
+from contextlib import asynccontextmanager
+
+from app.core.config import settings
+from app.jobs.runner import publication_worker_loop
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    worker_task = None
+
+    if settings.PUBLICATION_WORKER_ENABLED:
+        worker_task = asyncio.create_task(
+            publication_worker_loop(),
+            name="publication-worker",
+        )
+
+    try:
+        yield
+    finally:
+        if worker_task is not None:
+            worker_task.cancel()
+
+            try:
+                await worker_task
+            except asyncio.CancelledError:
+                pass
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -17,7 +43,7 @@ app = FastAPI(
     title="FunPay AutoBot",
     description="Панель керування автоматизацією оголошень",
     version="0.1.0",
-    
+    lifespan=lifespan,
 )
 
 app.include_router(products_router)
