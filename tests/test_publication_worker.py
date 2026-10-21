@@ -120,3 +120,69 @@ def test_rejects_invalid_limit(session_factory):
             limit=0,
             session_factory=session_factory,
         )
+
+from datetime import timedelta
+
+
+def test_future_scheduled_publication_stays_pending(session_factory):
+    with session_factory() as db:
+        publication = db.scalars(select(Publication)).one()
+        publication.scheduled_at = datetime.now(timezone.utc) + timedelta(days=1)
+        db.commit()
+
+    processed = process_due_publications(
+        publisher=lambda draft: "https://example.com/listing/123",
+        session_factory=session_factory,
+    )
+
+    assert processed == 0
+
+    with session_factory() as db:
+        publication = db.scalars(select(Publication)).one()
+        assert publication.status == "pending"
+
+
+def test_due_scheduled_publication_is_processed(session_factory):
+    with session_factory() as db:
+        publication = db.scalars(select(Publication)).one()
+        publication.scheduled_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+
+    processed = process_due_publications(
+        publisher=lambda draft: "https://example.com/listing/123",
+        session_factory=session_factory,
+    )
+
+    assert processed == 1
+
+    with session_factory() as db:
+        publication = db.scalars(select(Publication)).one()
+        assert publication.status == "published"
+
+
+def test_respects_batch_limit(session_factory):
+    with session_factory() as db:
+        publication = db.scalars(select(Publication)).one()
+
+        db.add_all([
+            Publication(
+                draft_id=publication.draft_id,
+                status="pending",
+                scheduled_at=None,
+            )
+            for _ in range(2)
+        ])
+        db.commit()
+
+    processed = process_due_publications(
+        publisher=lambda draft: "https://example.com/listing/123",
+        limit=1,
+        session_factory=session_factory,
+    )
+
+    assert processed == 1
+
+    with session_factory() as db:
+        publications = list(db.scalars(select(Publication)).all())
+        assert sum(p.status == "published" for p in publications) == 1
+        assert sum(p.status == "pending" for p in publications) == 2
