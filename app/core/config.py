@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     DB_NAME: str = "funpay_autobot"
     DB_USER: str = "funpay_app"
     DB_PASSWORD: str
+    FUNPAY_GOLDEN_KEY: str | None = None
 
     PUBLICATION_WORKER_ENABLED: bool = False
     PUBLICATION_WORKER_INTERVAL_SECONDS: int = 10
