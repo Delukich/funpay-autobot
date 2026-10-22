@@ -433,3 +433,91 @@ a.quick-link:hover {
         padding: 16px;
     }
 }
+
+/* Settings page */
+.settings-panel {
+    max-width: 760px;
+    padding: 26px;
+    background: #171d28;
+    border: 1px solid #303c50;
+    border-radius: 12px;
+}
+
+.settings-panel h2 {
+    margin: 10px 0;
+}
+
+.settings-muted {
+    color: #aab5c7;
+    line-height: 1.7;
+}
+
+.settings-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 15px 0;
+    border-bottom: 1px solid #303847;
+}
+
+.settings-badge {
+    display: inline-block;
+    padding: 6px 10px;
+    border-radius: 7px;
+    background: #29364a;
+    color: #d7deea;
+    font-size: 13px;
+}
+
+.settings-badge-success {
+    background: #173a2d;
+    color: #86efac;
+}
+
+.settings-badge-error {
+    background: #43252b;
+    color: #fca5a5;
+}
+
+.settings-message {
+    margin: 18px 0;
+    color: #b1bdd0;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.settings-success {
+    color: #86efac;
+}
+
+.settings-error {
+    color: #fca5a5;
+}
+
+.settings-button {
+    min-height: 42px;
+    margin-top: 18px;
+    padding: 10px 16px;
+    color: #f8fafc;
+    background: #29364a;
+    border: 1px solid #43516a;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+.settings-button:hover {
+    background: #364761;
+}
+
+.settings-button:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+@media (max-width: 850px) {
+    .settings-panel {
+        padding: 18px;
+    }
+}

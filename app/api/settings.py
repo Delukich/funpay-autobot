@@ -11,6 +11,9 @@ from sqlalchemy.orm import Session
 from app.db.models import AppSettings
 from app.db.session import SessionLocal
 
+from app.core.config import settings
+from app.integrations.funpay.client import FunPayClient
+
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
 
@@ -69,3 +72,38 @@ def update_commission(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Не вдалося зберегти налаштування комісії.",
         ) from None
+@router.get("/funpay/status")
+def get_funpay_status():
+    if not settings.FUNPAY_GOLDEN_KEY:
+        return {
+            "configured": False,
+            "authenticated": False,
+            "user_id": None,
+            "locale": None,
+            "message": "Ключ FunPay не налаштовано в .env.",
+        }
+
+    try:
+        account = FunPayClient(
+            settings.FUNPAY_GOLDEN_KEY
+        ).get_account_info()
+
+        return {
+            "configured": True,
+            "authenticated": account.authenticated,
+            "user_id": account.user_id,
+            "locale": account.locale,
+            "message": (
+                "З'єднання з FunPay успішне."
+                if account.authenticated
+                else "Не вдалося підтвердити авторизацію FunPay."
+            ),
+        }
+    except Exception:
+        return {
+            "configured": True,
+            "authenticated": False,
+            "user_id": None,
+            "locale": None,
+            "message": "Перевірка FunPay не вдалася. Перевір ключ і доступність сервісу.",
+        }

@@ -1,0 +1,118 @@
+﻿<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }}</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <aside class="sidebar">
+        <h2>FunPay AutoBot</h2>
+        <nav>
+            <a href="/">Головна</a>
+            <a href="/products">Товари</a>
+            <a href="/drafts">Чернетки</a>
+            <a href="/publications">Публікації</a>
+            <a class="active" href="/settings">Налаштування</a>
+        </nav>
+        <div class="sidebar-footer">FunPay AutoBot · 0.1.0</div>
+    </aside>
+
+    <main class="content">
+        <header class="topbar">
+            <div>
+                <p class="eyebrow">КОНФІГУРАЦІЯ</p>
+                <h1>Налаштування</h1>
+            </div>
+        </header>
+
+        <section class="settings-panel">
+            <p class="eyebrow">ІНТЕГРАЦІЯ</p>
+            <h2>Підключення до FunPay</h2>
+            <p class="settings-muted">
+                Перевір авторизацію акаунта за ключем, налаштованим у файлі .env.
+                Ключ не відображається в інтерфейсі.
+            </p>
+
+            <div class="settings-row">
+                <span>Стан підключення</span>
+                <span id="funpay-badge" class="settings-badge">Не перевірено</span>
+            </div>
+
+            <div id="funpay-message" class="settings-message" role="status">
+                Натисни кнопку, щоб перевірити підключення.
+            </div>
+
+            <div id="funpay-details" class="settings-details" hidden>
+                <div class="settings-row">
+                    <span>ID акаунта</span>
+                    <strong id="funpay-user-id">—</strong>
+                </div>
+                <div class="settings-row">
+                    <span>Мова</span>
+                    <strong id="funpay-locale">—</strong>
+                </div>
+            </div>
+
+            <button id="check-funpay" class="settings-button" type="button">
+                Перевірити з'єднання
+            </button>
+        </section>
+    </main>
+
+    <script>
+        const button = document.getElementById("check-funpay");
+        const badge = document.getElementById("funpay-badge");
+        const message = document.getElementById("funpay-message");
+        const details = document.getElementById("funpay-details");
+        const userId = document.getElementById("funpay-user-id");
+        const locale = document.getElementById("funpay-locale");
+
+        button.addEventListener("click", async () => {
+            button.disabled = true;
+            button.textContent = "Перевірка...";
+            badge.textContent = "Перевіряємо";
+            badge.className = "settings-badge";
+            message.className = "settings-message";
+            message.textContent = "Звертаємося до FunPay...";
+            details.hidden = true;
+
+            try {
+                const response = await fetch("/api/settings/funpay/status");
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error("Сервер повернув помилку.");
+                }
+
+                message.textContent = data.message;
+
+                if (data.authenticated) {
+                    badge.textContent = "Підключено";
+                    badge.className = "settings-badge settings-badge-success";
+                    message.className = "settings-message settings-success";
+                    userId.textContent = data.user_id ?? "—";
+                    locale.textContent = data.locale ?? "—";
+                    details.hidden = false;
+                } else {
+                    badge.textContent = data.configured
+                        ? "Помилка авторизації"
+                        : "Не налаштовано";
+                    badge.className = "settings-badge settings-badge-error";
+                    message.className = "settings-message settings-error";
+                }
+            } catch {
+                badge.textContent = "Помилка";
+                badge.className = "settings-badge settings-badge-error";
+                message.className = "settings-message settings-error";
+                message.textContent =
+                    "Не вдалося перевірити з'єднання. Переконайся, що застосунок запущений.";
+            } finally {
+                button.disabled = false;
+                button.textContent = "Перевірити з'єднання";
+            }
+        });
+    </script>
+</body>
+</html>

@@ -101,3 +101,12 @@ def publications_page(request: Request):
         name="publications.html",
         context={},
     )
+
+
+@app.get("/settings", response_class=HTMLResponse)
+async def settings_page(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="settings.html",
+        context={"title": "Налаштування — FunPay AutoBot"},
+    )
