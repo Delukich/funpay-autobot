@@ -44,18 +44,25 @@ class FunPayClient:
         self._golden_key = golden_key.strip()
         self._timeout = timeout
 
-    def get_account_info(self) -> FunPayAccountInfo:
+    def _get_page(self, url: str) -> str:
         with httpx.Client(
             timeout=self._timeout,
             follow_redirects=True,
             headers={"User-Agent": "Mozilla/5.0"},
             cookies={"golden_key": self._golden_key},
         ) as client:
-            response = client.get(self.BASE_URL)
+            response = client.get(url)
             response.raise_for_status()
+            return response.text
+
+    def get_homepage_html(self) -> str:
+        return self._get_page(self.BASE_URL)
+
+    def get_account_info(self) -> FunPayAccountInfo:
+        html = self.get_homepage_html()
 
         parser = _AppDataParser()
-        parser.feed(response.text)
+        parser.feed(html)
 
         if parser.data is None:
             raise RuntimeError("Could not parse FunPay account data.")

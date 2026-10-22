@@ -5,6 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse
 
+from app.api.categories import router as categories_router
 from app.api.drafts import router as drafts_router
 from app.api.products import router as products_router
 from app.api.publications import router as publications_router
@@ -47,6 +48,7 @@ app = FastAPI(
 )
 
 app.include_router(products_router)
+app.include_router(categories_router)
 app.include_router(settings_router)
 app.include_router(drafts_router)
 app.include_router(publications_router)
@@ -108,5 +110,5 @@ async def settings_page(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="settings.html",
-        context={"title": "Налаштування — FunPay AutoBot"},
+        context={"title": "\u041d\u0430\u043b\u0430\u0448\u0442\u0443\u0432\u0430\u043d\u043d\u044f \u2014 FunPay AutoBot"},
     )

@@ -26,6 +26,7 @@ class DraftCreate(BaseModel):
     product_id: int = Field(gt=0)
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(min_length=1)
+    funpay_subcategory_id: int | None = Field(default=None, gt=0)
 
     @field_validator("title", "description", mode="before")
     @classmethod
@@ -44,6 +45,7 @@ class DraftCreate(BaseModel):
 class DraftUpdate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(min_length=1)
+    funpay_subcategory_id: int | None = Field(default=None, gt=0)
 
     @field_validator("title", "description", mode="before")
     @classmethod
@@ -68,6 +70,7 @@ class DraftRead(BaseModel):
     product_id: int
     title: str
     description: str
+    funpay_subcategory_id: int | None
     status: str
 
     model_config = ConfigDict(from_attributes=True)
@@ -100,6 +103,7 @@ def create_draft(
         product_id=data.product_id,
         title=data.title,
         description=data.description,
+        funpay_subcategory_id=data.funpay_subcategory_id,
         status="draft",
     )
     db.add(draft)
@@ -132,6 +136,7 @@ def update_draft(
 
     draft.title = data.title
     draft.description = data.description
+    draft.funpay_subcategory_id = data.funpay_subcategory_id
 
     try:
         db.commit()

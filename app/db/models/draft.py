@@ -18,6 +18,10 @@ class ListingDraft(Base):
 
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text)
+    funpay_subcategory_id: Mapped[int | None] = mapped_column(
+        ForeignKey("funpay_categories.id", ondelete="SET NULL"),
+        nullable=True,
+    )
 
     status: Mapped[str] = mapped_column(
         String(30), default="draft", index=True
