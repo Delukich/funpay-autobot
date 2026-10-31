@@ -1,7 +1,8 @@
-﻿from sqlalchemy import select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import ListingDraft, Publication
+from app.services.drafts import get_readiness_errors
 
 
 class PublicationServiceError(Exception):
@@ -26,6 +27,11 @@ def create_publication(
             "Для публікації чернетка повинна мати статус ready.",
             409,
         )
+
+    # The category may have been removed on FunPay since the draft was ready.
+    readiness_errors = get_readiness_errors(db, draft)
+    if readiness_errors:
+        raise PublicationServiceError(" ".join(readiness_errors), 422)
 
     publication = Publication(
         draft_id=draft.id,

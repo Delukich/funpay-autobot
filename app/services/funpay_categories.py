@@ -255,3 +255,24 @@ def get_subcategory_with_game(
         return None
 
     return SubcategoryWithGame(subcategory=subcategory, game=game)
+
+
+def require_active_subcategory(
+    db: Session,
+    category_id: int,
+) -> SubcategoryWithGame:
+    """Return an active subcategory or raise ValueError with a reason."""
+
+    item = get_subcategory_with_game(db, category_id)
+
+    if item is None:
+        raise ValueError(
+            "Категорію FunPay не знайдено або це гра, а не підкатегорія."
+        )
+
+    if not item.subcategory.is_active or not item.game.is_active:
+        raise ValueError(
+            "Категорія FunPay більше не доступна на FunPay. Обери іншу."
+        )
+
+    return item

@@ -35,6 +35,10 @@
         grid-column: 1 / -1;
       }
 
+      .product-form-wide {
+        grid-column: 1 / -1;
+      }
+
       .product-form button {
         padding: 12px 18px;
         border: 0;
@@ -177,6 +181,20 @@
 
         <textarea name="description" placeholder="Опис товару"></textarea>
 
+        <div class="category-picker product-form-wide" id="category-picker">
+          <label for="category-search">
+            Категорія FunPay за замовчуванням для нових чернеток
+          </label>
+          <div class="category-picker-selected" hidden></div>
+          <input
+            id="category-search"
+            class="category-picker-input"
+            type="search"
+            placeholder="Почни вводити назву гри або категорії..."
+          />
+          <ul class="category-picker-results" hidden></ul>
+        </div>
+
         <button type="submit" id="product-submit">Зберегти товар</button>
         <button type="button" id="cancel-edit" hidden>
           Скасувати редагування
@@ -210,6 +228,7 @@
               <th>Очікуваний прибуток</th>
               <th>Рентабельність</th>
               <th>Валюта</th>
+              <th>Категорія FunPay</th>
               <th>Статус</th>
               <th>Дії</th>
             </tr>
@@ -217,15 +236,19 @@
 
           <tbody id="products-list">
             <tr>
-              <td colspan="10">Завантаження...</td>
+              <td colspan="11">Завантаження...</td>
             </tr>
           </tbody>
         </table>
       </div>
     </main>
 
+    <script src="/static/category-picker.js"></script>
     <script>
       const form = document.getElementById("product-form");
+      const categoryPicker = new CategoryPicker(
+        document.getElementById("category-picker"),
+      );
       const list = document.getElementById("products-list");
       const notice = document.getElementById("notice");
       const statusFilter = document.getElementById("product-status-filter");
@@ -301,7 +324,7 @@
         if (!products.length) {
           const row = document.createElement("tr");
           const emptyCell = cell("Товарів поки немає");
-          emptyCell.colSpan = 9;
+          emptyCell.colSpan = 11;
           row.append(emptyCell);
           list.append(row);
           return;
@@ -322,6 +345,11 @@
             ),
             profitCell(product.profitability_percent, formatPercent),
             cell(currency),
+            cell(
+              product.category
+                ? CategoryPicker.formatLabel(product.category)
+                : null,
+            ),
             cell(product.is_active ? "Активний" : "Неактивний"),
           );
 
@@ -339,6 +367,7 @@
             form.elements.purchase_cost.value = product.purchase_cost ?? "";
             form.elements.sale_price.value = product.sale_price ?? "";
             form.elements.description.value = product.description ?? "";
+            categoryPicker.setCategory(product.category);
 
             submitButton.textContent = "Зберегти зміни";
             cancelEditButton.hidden = false;
@@ -480,6 +509,7 @@
           description: data.get("description").trim() || null,
           purchase_cost: data.get("purchase_cost") || null,
           sale_price: data.get("sale_price") || null,
+          funpay_subcategory_id: categoryPicker.value,
           is_active: true,
         };
 
@@ -515,6 +545,7 @@
 
           form.reset();
           form.elements.currency.value = "USD";
+          categoryPicker.clear();
 
           editingProductId = null;
           submitButton.textContent = "Зберегти товар";
@@ -535,6 +566,7 @@
 
         form.reset();
         form.elements.currency.value = "USD";
+        categoryPicker.clear();
 
         submitButton.textContent = "Зберегти товар";
         cancelEditButton.hidden = true;
@@ -548,7 +580,7 @@
 
         const row = document.createElement("tr");
         const errorCell = cell("Не вдалося завантажити товари.");
-        errorCell.colSpan = 9;
+        errorCell.colSpan = 11;
         row.append(errorCell);
         list.append(row);
       });

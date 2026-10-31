@@ -521,3 +521,88 @@ a.quick-link:hover {
         padding: 18px;
     }
 }
+
+/* FunPay category picker */
+.category-picker {
+    position: relative;
+    display: grid;
+    gap: 8px;
+}
+
+.category-picker-selected {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 12px;
+    background: #1d2433;
+    border: 1px solid #43516a;
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+}
+
+.category-picker-selected[hidden],
+.category-picker-results[hidden] {
+    display: none;
+}
+
+.category-picker-warning {
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: #43252b;
+    color: #fca5a5;
+    font-size: 13px;
+}
+
+.category-picker .category-picker-clear {
+    width: auto;
+    margin-left: auto;
+    padding: 6px 10px;
+    color: #f8fafc;
+    background: #29364a;
+    border: 1px solid #43516a;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.category-picker-results {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    max-height: 320px;
+    margin: 4px 0 0;
+    padding: 4px;
+    overflow-y: auto;
+    list-style: none;
+    background: #171d28;
+    border: 1px solid #43516a;
+    border-radius: 8px;
+    box-shadow: 0 12px 28px rgb(0 0 0 / 40%);
+}
+
+.category-picker-results button {
+    width: 100%;
+    padding: 9px 10px;
+    text-align: left;
+    color: #e8edf5;
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.category-picker-results button:hover,
+.category-picker-results button:focus-visible {
+    background: #29364a;
+}
+
+.category-picker-empty {
+    padding: 9px 10px;
+    color: #aab5c7;
+}
+
+.draft-warning {
+    color: #fca5a5;
+}

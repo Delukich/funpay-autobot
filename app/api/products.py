@@ -8,8 +8,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.api.schemas import SubcategoryResponse, serialize_subcategory
 from app.db.models import AppSettings, Product
 from app.db.session import SessionLocal
+from app.services.funpay_categories import (
+    get_subcategory_with_game,
+    require_active_subcategory,
+)
 from app.services.profit import calculate_profit
 
 router = APIRouter(prefix="/api/products", tags=["Products"])
@@ -30,10 +35,12 @@ class ProductCreate(BaseModel):
     sale_price: Decimal | None = Field(default=None, ge=0)
     currency: str = Field(default="USD", min_length=1, max_length=10)
     is_active: bool = True
+    funpay_subcategory_id: int | None = Field(default=None, gt=0)
 
 
 class ProductRead(ProductCreate):
     id: int
+    category: SubcategoryResponse | None = None
     commission_percent: Decimal | None = None
     commission: Decimal | None = None
     net_profit: Decimal | None = None
@@ -43,11 +50,35 @@ class ProductRead(ProductCreate):
 
 
 
+def check_product_category(
+    db: Session,
+    product: Product | None,
+    category_id: int | None,
+) -> None:
+    unchanged = product is not None and product.funpay_subcategory_id == category_id
+    if category_id is None or unchanged:
+        return
+
+    try:
+        require_active_subcategory(db, category_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from None
+
+
 def serialize_product(
+    db: Session,
     product: Product,
     commission_percent: Decimal,
 ) -> ProductRead:
     result = ProductRead.model_validate(product)
+
+    if product.funpay_subcategory_id is not None:
+        item = get_subcategory_with_game(db, product.funpay_subcategory_id)
+        if item is not None:
+            result.category = serialize_subcategory(item)
 
     # Навіть якщо ціна не вказана, повертаємо актуальну комісію.
     result = result.model_copy(
@@ -95,7 +126,7 @@ def list_products(
     products = db.scalars(statement).all()
 
     return [
-        serialize_product(product, commission_percent)
+        serialize_product(db, product, commission_percent)
         for product in products
     ]
 
@@ -111,6 +142,8 @@ def create_product(
     data: ProductCreate,
     db: Session = Depends(get_db),
 ):
+    check_product_category(db, None, data.funpay_subcategory_id)
+
     product = Product(**data.model_dump())
     db.add(product)
 
@@ -123,7 +156,7 @@ def create_product(
             if settings is not None
             else Decimal("0.00")
         )
-        return serialize_product(product, commission_percent)
+        return serialize_product(db, product, commission_percent)
     except SQLAlchemyError:
         db.rollback()
         raise HTTPException(
@@ -146,6 +179,8 @@ def update_product(
             detail="Товар не знайдено.",
         )
 
+    check_product_category(db, product, data.funpay_subcategory_id)
+
     # Оновлюємо поля товару, не змінюючи його статус.
     update_data = data.model_dump(exclude={"is_active"})
 
@@ -163,7 +198,7 @@ def update_product(
             else Decimal("0.00")
         )
 
-        return serialize_product(product, commission_percent)
+        return serialize_product(db, product, commission_percent)
 
     except SQLAlchemyError:
         db.rollback()
@@ -204,7 +239,7 @@ def update_product_status(
             else Decimal("0.00")
         )
 
-        return serialize_product(product, commission_percent)
+        return serialize_product(db, product, commission_percent)
 
     except SQLAlchemyError:
         db.rollback()

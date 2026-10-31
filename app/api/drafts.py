@@ -1,15 +1,26 @@
 
 from collections.abc import Generator
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.db.models import ListingDraft, Product
+from app.api.schemas import SubcategoryResponse, serialize_subcategory
+from app.db.models import ListingDraft, Product, Publication
 from app.db.session import SessionLocal
+from app.services.drafts import (
+    TITLE_MAX_LENGTH,
+    DraftValidationError,
+    check_subcategory,
+    draft_defaults_from_product,
+    ensure_ready_for_publication,
+    get_readiness_errors,
+)
+from app.services.funpay_categories import get_subcategory_with_game
 
 router = APIRouter(prefix="/api/drafts", tags=["Drafts"])
 
@@ -22,43 +33,43 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+def strip_required_text(value):
+    if not isinstance(value, str):
+        raise ValueError("Поле повинно містити текст.")
+
+    value = value.strip()
+
+    if not value:
+        raise ValueError("Поле не може бути порожнім.")
+
+    return value
+
+
 class DraftCreate(BaseModel):
+    """Omitted fields are taken from the product."""
+
     product_id: int = Field(gt=0)
-    title: str = Field(min_length=1, max_length=200)
-    description: str = Field(min_length=1)
+    title: str | None = Field(default=None, max_length=TITLE_MAX_LENGTH)
+    description: str | None = None
+    price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     funpay_subcategory_id: int | None = Field(default=None, gt=0)
 
     @field_validator("title", "description", mode="before")
     @classmethod
-    def strip_text(cls, value: str) -> str:
-        if not isinstance(value, str):
-            raise ValueError("Поле повинно містити текст.")
-
-        value = value.strip()
-
-        if not value:
-            raise ValueError("Поле не може бути порожнім.")
-
-        return value
+    def strip_text(cls, value):
+        return None if value is None else strip_required_text(value)
 
 
 class DraftUpdate(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=TITLE_MAX_LENGTH)
     description: str = Field(min_length=1)
+    price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     funpay_subcategory_id: int | None = Field(default=None, gt=0)
 
     @field_validator("title", "description", mode="before")
     @classmethod
-    def strip_text(cls, value: str) -> str:
-        if not isinstance(value, str):
-            raise ValueError("Поле повинно містити текст.")
-
-        value = value.strip()
-
-        if not value:
-            raise ValueError("Поле не може бути порожнім.")
-
-        return value
+    def strip_text(cls, value):
+        return strip_required_text(value)
 
 
 class DraftStatusUpdate(BaseModel):
@@ -70,16 +81,70 @@ class DraftRead(BaseModel):
     product_id: int
     title: str
     description: str
+    price: Decimal | None
     funpay_subcategory_id: int | None
+    category: SubcategoryResponse | None
     status: str
+    readiness_errors: list[str]
 
-    model_config = ConfigDict(from_attributes=True)
+
+def serialize_draft(db: Session, draft: ListingDraft) -> DraftRead:
+    category = None
+    if draft.funpay_subcategory_id is not None:
+        item = get_subcategory_with_game(db, draft.funpay_subcategory_id)
+        if item is not None:
+            category = serialize_subcategory(item)
+
+    return DraftRead(
+        id=draft.id,
+        product_id=draft.product_id,
+        title=draft.title,
+        description=draft.description,
+        price=draft.price,
+        funpay_subcategory_id=draft.funpay_subcategory_id,
+        category=category,
+        status=draft.status,
+        readiness_errors=get_readiness_errors(db, draft),
+    )
+
+
+def validation_error(error: DraftValidationError) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail=" ".join(error.errors),
+    )
+
+
+def get_draft_or_404(db: Session, draft_id: int) -> ListingDraft:
+    draft = db.get(ListingDraft, draft_id)
+
+    if draft is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Чернетку не знайдено.",
+        )
+
+    return draft
+
+
+def commit_draft(db: Session, draft: ListingDraft, error_message: str) -> DraftRead:
+    try:
+        db.commit()
+        db.refresh(draft)
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=error_message,
+        ) from None
+
+    return serialize_draft(db, draft)
 
 
 @router.get("", response_model=list[DraftRead])
 def list_drafts(db: Session = Depends(get_db)):
     statement = select(ListingDraft).order_by(ListingDraft.id.desc())
-    return db.scalars(statement).all()
+    return [serialize_draft(db, draft) for draft in db.scalars(statement)]
 
 
 @router.post(
@@ -99,25 +164,27 @@ def create_draft(
             detail="Товар не знайдено.",
         )
 
-    draft = ListingDraft(
-        product_id=data.product_id,
-        title=data.title,
-        description=data.description,
-        funpay_subcategory_id=data.funpay_subcategory_id,
-        status="draft",
-    )
-    db.add(draft)
+    values = draft_defaults_from_product(product)
+    values.update(data.model_dump(include=data.model_fields_set - {"product_id"}))
+
+    if not values["title"] or not values["description"]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Вкажи заголовок і опис: у товарі їх немає.",
+        )
 
     try:
-        db.commit()
-        db.refresh(draft)
-        return draft
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Не вдалося зберегти чернетку.",
-        ) from None
+        check_subcategory(db, values["funpay_subcategory_id"])
+    except DraftValidationError as error:
+        # A default category from the product may have been removed on FunPay.
+        if "funpay_subcategory_id" in data.model_fields_set:
+            raise validation_error(error) from None
+        values["funpay_subcategory_id"] = None
+
+    draft = ListingDraft(product_id=product.id, status="draft", **values)
+    db.add(draft)
+
+    return commit_draft(db, draft, "Не вдалося зберегти чернетку.")
 
 
 @router.put("/{draft_id}", response_model=DraftRead)
@@ -126,28 +193,31 @@ def update_draft(
     data: DraftUpdate,
     db: Session = Depends(get_db),
 ):
-    draft = db.get(ListingDraft, draft_id)
+    draft = get_draft_or_404(db, draft_id)
 
-    if draft is None:
+    if draft.status not in ("draft", "ready"):
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Чернетку не знайдено.",
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Опубліковану чернетку не можна редагувати.",
         )
 
-    draft.title = data.title
-    draft.description = data.description
-    draft.funpay_subcategory_id = data.funpay_subcategory_id
-
     try:
-        db.commit()
-        db.refresh(draft)
-        return draft
-    except SQLAlchemyError:
+        if data.funpay_subcategory_id != draft.funpay_subcategory_id:
+            check_subcategory(db, data.funpay_subcategory_id)
+
+        draft.title = data.title
+        draft.description = data.description
+        draft.price = data.price
+        draft.funpay_subcategory_id = data.funpay_subcategory_id
+
+        # A ready draft must stay publishable after the edit.
+        if draft.status == "ready":
+            ensure_ready_for_publication(db, draft)
+    except DraftValidationError as error:
         db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Не вдалося оновити чернетку.",
-        ) from None
+        raise validation_error(error) from None
+
+    return commit_draft(db, draft, "Не вдалося оновити чернетку.")
 
 
 @router.patch("/{draft_id}/status", response_model=DraftRead)
@@ -156,26 +226,23 @@ def update_draft_status(
     data: DraftStatusUpdate,
     db: Session = Depends(get_db),
 ):
-    draft = db.get(ListingDraft, draft_id)
+    draft = get_draft_or_404(db, draft_id)
 
-    if draft is None:
+    if draft.status not in ("draft", "ready"):
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Чернетку не знайдено.",
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Статус опублікованої чернетки змінити не можна.",
         )
+
+    if data.status == "ready":
+        try:
+            ensure_ready_for_publication(db, draft)
+        except DraftValidationError as error:
+            raise validation_error(error) from None
 
     draft.status = data.status
 
-    try:
-        db.commit()
-        db.refresh(draft)
-        return draft
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Не вдалося змінити статус чернетки.",
-        ) from None
+    return commit_draft(db, draft, "Не вдалося змінити статус чернетки.")
 
 
 @router.delete(
@@ -186,12 +253,15 @@ def delete_draft(
     draft_id: int,
     db: Session = Depends(get_db),
 ):
-    draft = db.get(ListingDraft, draft_id)
+    draft = get_draft_or_404(db, draft_id)
 
-    if draft is None:
+    has_publications = db.scalar(
+        select(Publication.id).where(Publication.draft_id == draft.id).limit(1)
+    )
+    if has_publications is not None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Чернетку не знайдено.",
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Чернетку не можна видалити: для неї є завдання публікації.",
         )
 
     try:
@@ -205,18 +275,9 @@ def delete_draft(
         ) from None
 
 
-
-@router.get("/{draft_id}")
+@router.get("/{draft_id}", response_model=DraftRead)
 def get_draft_by_id(
     draft_id: int,
     db: Session = Depends(get_db),
 ):
-    draft = db.get(ListingDraft, draft_id)
-
-    if draft is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Чернетку не знайдено.",
-        )
-
-    return draft
+    return serialize_draft(db, get_draft_or_404(db, draft_id))

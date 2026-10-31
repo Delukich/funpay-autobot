@@ -149,6 +149,28 @@
           required
         ></textarea>
 
+        <label for="price">Ціна</label>
+        <input
+          id="price"
+          name="price"
+          type="number"
+          min="0"
+          step="0.01"
+          placeholder="Ціна оголошення"
+        />
+
+        <label for="category-search">Категорія FunPay</label>
+        <div class="category-picker" id="category-picker">
+          <div class="category-picker-selected" hidden></div>
+          <input
+            id="category-search"
+            class="category-picker-input"
+            type="search"
+            placeholder="Почни вводити назву гри або категорії..."
+          />
+          <ul class="category-picker-results" hidden></ul>
+        </div>
+
         <div class="actions">
           <button id="save-button" type="submit">Зберегти чернетку</button>
           <button id="cancel-button" type="button" hidden>
@@ -189,11 +211,16 @@
       <section id="draft-list">Завантаження...</section>
     </main>
 
+    <script src="/static/category-picker.js"></script>
     <script>
       const form = document.getElementById("draft-form");
       const productSelect = document.getElementById("product");
       const titleInput = document.getElementById("title");
       const descriptionInput = document.getElementById("description");
+      const priceInput = document.getElementById("price");
+      const categoryPicker = new CategoryPicker(
+        document.getElementById("category-picker"),
+      );
       const draftList = document.getElementById("draft-list");
       const message = document.getElementById("message");
       const formHeading = document.getElementById("form-heading");
@@ -251,6 +278,8 @@
         productSelect.disabled = busy || editingDraftId !== null;
         titleInput.disabled = busy;
         descriptionInput.disabled = busy;
+        priceInput.disabled = busy;
+        categoryPicker.setDisabled(busy);
 
         saveButton.textContent = busy
           ? "Зберігаємо..."
@@ -262,6 +291,7 @@
       function resetForm() {
         editingDraftId = null;
         form.reset();
+        categoryPicker.clear();
 
         formHeading.textContent = "Нова чернетка";
         cancelButton.hidden = true;
@@ -277,6 +307,8 @@
         productSelect.value = String(draft.product_id);
         titleInput.value = draft.title;
         descriptionInput.value = draft.description;
+        priceInput.value = draft.price ?? "";
+        categoryPicker.setCategory(draft.category);
 
         // Товар уже пов'язаний із чернеткою — змінювати його
         // під час звичайного редагування не дозволяємо.
@@ -386,10 +418,25 @@
           description.textContent = draft.description;
           description.className = "description";
 
+          const priceText =
+            draft.price === null
+              ? "ціну не вказано"
+              : `${draft.price} ${product?.currency ?? ""}`.trim();
+          const categoryText = draft.category
+            ? CategoryPicker.formatLabel(draft.category)
+            : "категорію не обрано";
+
           meta.textContent =
-            `${productName} · Статус: ` +
+            `${productName} · ${priceText} · ${categoryText} · Статус: ` +
             `${statusLabels[draft.status] || draft.status} · ID: ${draft.id}`;
           meta.className = "muted";
+
+          const warning = document.createElement("p");
+          warning.className = "draft-warning";
+          warning.hidden = !draft.readiness_errors.length;
+          warning.textContent = draft.status === "ready"
+            ? `Не можна опублікувати: ${draft.readiness_errors.join(" ")}`
+            : `Щоб позначити готовою: ${draft.readiness_errors.join(" ")}`;
 
           editButton.type = "button";
           editButton.textContent = "Редагувати";
@@ -472,7 +519,7 @@
 
           actions.className = "actions";
           actions.append(editButton, statusButton, deleteButton);
-          article.append(title, description, meta, actions);
+          article.append(title, description, meta, warning, actions);
           draftList.append(article);
         }
       }
@@ -498,16 +545,23 @@
         const isEditing = editingDraftId !== null;
         const url = isEditing ? `/api/drafts/${editingDraftId}` : "/api/drafts";
 
-        const payload = isEditing
-          ? {
-              title: cleanTitle,
-              description: cleanDescription,
-            }
-          : {
-              product_id: Number(productSelect.value),
-              title: cleanTitle,
-              description: cleanDescription,
-            };
+        const priceValue = priceInput.value.trim();
+
+        if (priceValue && !(Number(priceValue) >= 0)) {
+          setMessage("Ціна не може бути від'ємною.");
+          return;
+        }
+
+        const payload = {
+          title: cleanTitle,
+          description: cleanDescription,
+          price: priceValue || null,
+          funpay_subcategory_id: categoryPicker.value,
+        };
+
+        if (!isEditing) {
+          payload.product_id = Number(productSelect.value);
+        }
 
         if (!isEditing && !payload.product_id) {
           setMessage("Спочатку обери товар.");
@@ -543,6 +597,23 @@
 
         resetForm();
         setMessage("Редагування скасовано.");
+      });
+
+      // A new draft starts from the product's data; filled fields are kept.
+      productSelect.addEventListener("change", () => {
+        if (editingDraftId !== null) return;
+
+        const product = productsById.get(Number(productSelect.value));
+        if (!product) return;
+
+        if (!titleInput.value.trim()) titleInput.value = product.name;
+        if (!descriptionInput.value.trim()) {
+          descriptionInput.value = product.description ?? "";
+        }
+        if (!priceInput.value) priceInput.value = product.sale_price ?? "";
+        if (categoryPicker.value === null && product.category) {
+          categoryPicker.setCategory(product.category);
+        }
       });
 
       searchInput.addEventListener("input", renderDrafts);

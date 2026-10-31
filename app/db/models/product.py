@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, Numeric, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -26,6 +26,12 @@ class Product(Base):
 
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True
+    )
+
+    # Default FunPay subcategory for drafts created from this product.
+    funpay_subcategory_id: Mapped[int | None] = mapped_column(
+        ForeignKey("funpay_categories.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
     created_at: Mapped[datetime] = mapped_column(
