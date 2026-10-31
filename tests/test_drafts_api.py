@@ -151,3 +151,15 @@ def test_catalog_stats(client, catalog):
         "inactive_subcategories": 1,
         "synced_at": None,
     }
+
+
+def test_product_with_drafts_cannot_be_deleted(client, product):
+    draft = create_draft(client, product)
+
+    response = client.delete(f"/api/products/{product['id']}")
+    assert response.status_code == 409
+    assert "чернетки (1)" in response.json()["detail"]
+
+    assert client.delete(f"/api/drafts/{draft['id']}").status_code == 204
+    assert client.delete(f"/api/products/{product['id']}").status_code == 204
+    assert client.delete(f"/api/products/{product['id']}").status_code == 404

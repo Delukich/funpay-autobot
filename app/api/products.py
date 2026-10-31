@@ -4,12 +4,12 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.schemas import SubcategoryResponse, serialize_subcategory
-from app.db.models import AppSettings, Product
+from app.db.models import AppSettings, ListingDraft, Product
 from app.db.session import SessionLocal
 from app.services.funpay_categories import (
     get_subcategory_with_game,
@@ -246,4 +246,45 @@ def update_product_status(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Не вдалося змінити статус товару.",
+        ) from None
+
+
+@router.delete(
+    "/{product_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_product(
+    product_id: int,
+    db: Session = Depends(get_db),
+):
+    product = db.get(Product, product_id)
+
+    if product is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Товар не знайдено.",
+        )
+
+    # Drafts would be deleted by the CASCADE together with their history,
+    # so a product with drafts can only be deactivated.
+    drafts_count = db.scalar(
+        select(func.count()).where(ListingDraft.product_id == product.id)
+    )
+    if drafts_count:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"У товару є чернетки ({drafts_count}). Видали їх або "
+                "деактивуй товар замість видалення."
+            ),
+        )
+
+    try:
+        db.delete(product)
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Не вдалося видалити товар.",
         ) from None
