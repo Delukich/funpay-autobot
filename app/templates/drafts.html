@@ -149,14 +149,39 @@
           required
         ></textarea>
 
-        <label for="price">Ціна</label>
+        <label for="title-en">Заголовок англійською (необов'язково)</label>
+        <input
+          id="title-en"
+          name="title_en"
+          maxlength="200"
+          placeholder="Якщо порожньо, FunPay отримає основний заголовок"
+        />
+
+        <label for="description-en">Опис англійською (необов'язково)</label>
+        <textarea
+          id="description-en"
+          name="description_en"
+          placeholder="Якщо порожньо, FunPay отримає основний опис"
+        ></textarea>
+
+        <label for="price">Ціна <span id="price-currency"></span></label>
         <input
           id="price"
           name="price"
           type="number"
           min="0"
           step="0.01"
-          placeholder="Ціна оголошення"
+          placeholder="Ціна у валюті акаунта FunPay"
+        />
+
+        <label for="amount">Наявність, шт.</label>
+        <input
+          id="amount"
+          name="amount"
+          type="number"
+          min="1"
+          step="1"
+          placeholder="1"
         />
 
         <label for="category-search">Категорія FunPay</label>
@@ -170,6 +195,12 @@
           />
           <ul class="category-picker-results" hidden></ul>
         </div>
+
+        <fieldset id="extra-fields" class="offer-extra-fields" hidden>
+          <legend>Поля категорії на FunPay</legend>
+          <p id="extra-fields-status" class="muted"></p>
+          <div id="extra-fields-list" class="offer-extra-fields-list"></div>
+        </fieldset>
 
         <div class="actions">
           <button id="save-button" type="submit">Зберегти чернетку</button>
@@ -218,9 +249,107 @@
       const titleInput = document.getElementById("title");
       const descriptionInput = document.getElementById("description");
       const priceInput = document.getElementById("price");
+      const titleEnInput = document.getElementById("title-en");
+      const descriptionEnInput = document.getElementById("description-en");
+      const amountInput = document.getElementById("amount");
+      const priceCurrency = document.getElementById("price-currency");
+      const extraFieldset = document.getElementById("extra-fields");
+      const extraStatus = document.getElementById("extra-fields-status");
+      const extraList = document.getElementById("extra-fields-list");
       const categoryPicker = new CategoryPicker(
         document.getElementById("category-picker"),
+        { onChange: (category) => loadOfferForm(category) },
       );
+
+      // Values of category-specific fields; kept while switching categories.
+      let extraValues = {};
+      let offerFormRequest = 0;
+
+      function collectExtraFields() {
+        for (const control of extraList.querySelectorAll("[data-field]")) {
+          extraValues[control.dataset.field] = control.value;
+        }
+
+        const visible = new Set(
+          [...extraList.querySelectorAll("[data-field]")].map(
+            (control) => control.dataset.field,
+          ),
+        );
+        const result = {};
+        for (const [name, value] of Object.entries(extraValues)) {
+          if (visible.has(name) && String(value).trim()) result[name] = value;
+        }
+        return Object.keys(result).length ? result : null;
+      }
+
+      function renderExtraFields(fields) {
+        extraList.replaceChildren();
+
+        for (const field of fields) {
+          const id = `extra-${field.name.replace(/[^a-z0-9]+/gi, "-")}`;
+          const label = document.createElement("label");
+          label.htmlFor = id;
+          label.textContent = field.label || field.name;
+
+          let control;
+          if (field.kind === "select") {
+            control = document.createElement("select");
+            const empty = document.createElement("option");
+            empty.value = "";
+            empty.textContent = "Не вибрано";
+            control.append(empty);
+            for (const [value, text] of field.options) {
+              const option = document.createElement("option");
+              option.value = value;
+              option.textContent = text;
+              control.append(option);
+            }
+          } else if (field.kind === "textarea") {
+            control = document.createElement("textarea");
+          } else {
+            control = document.createElement("input");
+          }
+
+          control.id = id;
+          control.dataset.field = field.name;
+          control.value = extraValues[field.name] ?? "";
+          extraList.append(label, control);
+        }
+      }
+
+      async function loadOfferForm(category) {
+        const requestId = ++offerFormRequest;
+        collectExtraFields();
+        extraList.replaceChildren();
+        priceCurrency.textContent = "";
+
+        if (!category || category.kind !== "lots") {
+          extraFieldset.hidden = !category;
+          extraStatus.textContent = category
+            ? "Автоматична публікація підтримує лише категорії лотів, не валюту."
+            : "";
+          return;
+        }
+
+        extraFieldset.hidden = false;
+        extraStatus.textContent = "Завантажуємо поля категорії з FunPay...";
+
+        try {
+          const form = await requestJson(
+            `/api/categories/${category.id}/offer-form`,
+          );
+          if (requestId !== offerFormRequest) return;
+
+          priceCurrency.textContent = form.currency ? `(${form.currency})` : "";
+          renderExtraFields(form.fields);
+          extraStatus.textContent = form.fields.length
+            ? "FunPay не позначає обов'язкові поля: якщо чогось бракує, це буде видно в результаті публікації."
+            : "У цій категорії немає додаткових полів.";
+        } catch (error) {
+          if (requestId !== offerFormRequest) return;
+          extraStatus.textContent = `Не вдалося завантажити поля категорії: ${error.message}`;
+        }
+      }
       const draftList = document.getElementById("draft-list");
       const message = document.getElementById("message");
       const formHeading = document.getElementById("form-heading");
@@ -279,6 +408,10 @@
         titleInput.disabled = busy;
         descriptionInput.disabled = busy;
         priceInput.disabled = busy;
+        titleEnInput.disabled = busy;
+        descriptionEnInput.disabled = busy;
+        amountInput.disabled = busy;
+        extraFieldset.disabled = busy;
         categoryPicker.setDisabled(busy);
 
         saveButton.textContent = busy
@@ -292,6 +425,8 @@
         editingDraftId = null;
         form.reset();
         categoryPicker.clear();
+        extraValues = {};
+        loadOfferForm(null);
 
         formHeading.textContent = "Нова чернетка";
         cancelButton.hidden = true;
@@ -308,7 +443,13 @@
         titleInput.value = draft.title;
         descriptionInput.value = draft.description;
         priceInput.value = draft.price ?? "";
+        titleEnInput.value = draft.title_en ?? "";
+        descriptionEnInput.value = draft.description_en ?? "";
+        amountInput.value = draft.amount ?? "";
         categoryPicker.setCategory(draft.category);
+        extraValues = { ...(draft.extra_fields || {}) };
+        extraList.replaceChildren();
+        loadOfferForm(draft.category);
 
         // Товар уже пов'язаний із чернеткою — змінювати його
         // під час звичайного редагування не дозволяємо.
@@ -450,8 +591,9 @@
               ? "Повернути в чернетки"
               : "Позначити як готову";
 
-          statusButton.disabled =
-            draft.status !== "draft" && draft.status !== "ready";
+          const locked = draft.status !== "draft" && draft.status !== "ready";
+          statusButton.disabled = locked;
+          editButton.disabled = locked;
 
           statusButton.addEventListener("click", async () => {
             if (isSaving || statusButton.disabled) return;
@@ -557,6 +699,10 @@
           description: cleanDescription,
           price: priceValue || null,
           funpay_subcategory_id: categoryPicker.value,
+          title_en: titleEnInput.value.trim() || null,
+          description_en: descriptionEnInput.value.trim() || null,
+          amount: amountInput.value ? Number(amountInput.value) : null,
+          extra_fields: collectExtraFields(),
         };
 
         if (!isEditing) {
@@ -613,6 +759,7 @@
         if (!priceInput.value) priceInput.value = product.sale_price ?? "";
         if (categoryPicker.value === null && product.category) {
           categoryPicker.setCategory(product.category);
+          loadOfferForm(product.category);
         }
       });
 

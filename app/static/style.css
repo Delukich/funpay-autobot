@@ -606,3 +606,51 @@ a.quick-link:hover {
 .draft-warning {
     color: #fca5a5;
 }
+
+/* Category-specific FunPay offer fields on the drafts page */
+.offer-extra-fields {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 14px 16px;
+    border: 1px solid #43516a;
+    border-radius: 8px;
+}
+
+.offer-extra-fields[hidden] {
+    display: none;
+}
+
+.offer-extra-fields legend {
+    padding: 0 6px;
+    color: #aab5c7;
+}
+
+.offer-extra-fields-list {
+    display: grid;
+    gap: 8px;
+}
+
+/* Publications page */
+.pub-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pub-check input {
+    width: auto;
+}
+
+.pub-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.pub-note {
+    display: block;
+    margin-top: 4px;
+    color: #aab5c7;
+    font-size: 13px;
+}

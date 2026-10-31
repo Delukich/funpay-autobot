@@ -20,6 +20,7 @@
         .pub-success { color: #067647; }
         .pub-muted { color: #667085; }
         .pub-status { font-weight: 600; }
+        .pub-filters { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
     </style>
 </head>
 <body class="has-sidebar">
@@ -42,9 +43,15 @@
         <section class="pub-panel">
             <h2>Створити завдання</h2>
             <p class="pub-muted">
-                Можна запланувати готову чернетку або додати її до черги.
-                Саме створення завдання не публікує товар на FunPay.
+                Готова чернетка потрапляє в чергу, і фоновий worker створює лот на FunPay.
+                Публікація вважається успішною лише тоді, коли лот знайдено серед твоїх лотів.
             </p>
+            {% if not worker_enabled %}
+            <p class="pub-error">
+                Фоновий worker вимкнено: завдання чекатимуть у черзі.
+                Увімкни <code>PUBLICATION_WORKER_ENABLED=true</code> у .env і перезапусти застосунок.
+            </p>
+            {% endif %}
             <form id="publication-form" class="pub-form">
                 <div>
                     <label for="draft-id">Готова чернетка</label>
@@ -56,6 +63,10 @@
                     <label for="scheduled-at">Час публікації (необов'язково)</label>
                     <input id="scheduled-at" type="datetime-local">
                 </div>
+                <label class="pub-check" for="make-active">
+                    <input id="make-active" type="checkbox" checked>
+                    Одразу активний (видимий покупцям)
+                </label>
                 <button type="submit">Створити завдання</button>
             </form>
             <div id="form-message" class="pub-message" role="status"></div>
@@ -63,7 +74,7 @@
 
         <section class="pub-panel">
             <h2>Черга та історія</h2>
-            <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px">
+            <div class="pub-filters">
                 <label for="status-filter">Статус:</label>
                 <select id="status-filter">
                     <option value="">Усі статуси</option>
@@ -85,12 +96,13 @@
                             <th>Статус</th>
                             <th>Заплановано</th>
                             <th>Створено</th>
+                            <th>Спроби</th>
                             <th>Результат</th>
                             <th>Дія</th>
                         </tr>
                     </thead>
                     <tbody id="publications-body">
-                        <tr><td colspan="7">Завантаження...</td></tr>
+                        <tr><td colspan="8">Завантаження...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -101,6 +113,7 @@
     const form = document.getElementById("publication-form");
     const draftSelect = document.getElementById("draft-id");
     const scheduledInput = document.getElementById("scheduled-at");
+    const makeActiveInput = document.getElementById("make-active");
     const statusFilter = document.getElementById("status-filter");
     const body = document.getElementById("publications-body");
     const formMessage = document.getElementById("form-message");
@@ -196,7 +209,7 @@
 
     async function loadPublications() {
         body.innerHTML =
-            '<tr><td colspan="7">Завантаження...</td></tr>';
+            '<tr><td colspan="8">Завантаження...</td></tr>';
         listMessage.textContent = "";
 
         try {
@@ -211,7 +224,7 @@
 
             if (publications.length === 0) {
                 body.innerHTML =
-                    '<tr><td colspan="7">Завдань поки немає.</td></tr>';
+                    '<tr><td colspan="8">Завдань поки немає.</td></tr>';
                 return;
             }
 
@@ -225,15 +238,27 @@
                     draftTitle = draft.title || draftTitle;
                 } catch (_) {}
 
-                const result = publication.external_url
-                    ? `<a href="${escapeHtml(publication.external_url)}" target="_blank" rel="noopener noreferrer">Відкрити</a>`
-                    : publication.error_message
-                        ? escapeHtml(publication.error_message)
-                        : "—";
-
-                const cancelButton = publication.status === "pending"
-                    ? `<button class="pub-action" data-cancel-id="${publication.id}">Скасувати</button>`
+                const offerLink = publication.funpay_offer_id
+                    ? `<a href="${escapeHtml(publication.external_url)}" target="_blank" rel="noopener noreferrer">Лот #${publication.funpay_offer_id}</a>` +
+                      (publication.make_active ? "" : " (неактивний)")
+                    : "";
+                const note = publication.error_message
+                    ? `<span class="pub-note">${escapeHtml(publication.error_message)}</span>`
+                    : "";
+                const nextAttempt = publication.status === "pending" && publication.next_attempt_at
+                    ? `<span class="pub-note">Наступна спроба: ${escapeHtml(formatDate(publication.next_attempt_at))}</span>`
+                    : "";
+                const result = offerLink || note || nextAttempt
+                    ? `${offerLink}${note}${nextAttempt}`
                     : "—";
+
+                const actions = [];
+                if (publication.status === "pending") {
+                    actions.push(`<button class="pub-action" data-cancel-id="${publication.id}">Скасувати</button>`);
+                }
+                if (publication.status === "failed") {
+                    actions.push(`<button class="pub-action" data-retry-id="${publication.id}">Повторити</button>`);
+                }
 
                 return `<tr>
                     <td>${publication.id}</td>
@@ -241,15 +266,16 @@
                     <td class="pub-status">${escapeHtml(statusNames[publication.status] || publication.status)}</td>
                     <td>${escapeHtml(formatDate(publication.scheduled_at))}</td>
                     <td>${escapeHtml(formatDate(publication.created_at))}</td>
+                    <td>${publication.attempts}</td>
                     <td>${result}</td>
-                    <td>${cancelButton}</td>
+                    <td><div class="pub-actions">${actions.join("") || "—"}</div></td>
                 </tr>`;
             }));
 
             body.innerHTML = rows.join("");
         } catch (error) {
             body.innerHTML =
-                '<tr><td colspan="7">Не вдалося завантажити список.</td></tr>';
+                '<tr><td colspan="8">Не вдалося завантажити список.</td></tr>';
             showMessage(listMessage, error.message, true);
         }
     }
@@ -264,7 +290,10 @@
             return;
         }
 
-        const payload = { draft_id: draftId };
+        const payload = {
+            draft_id: draftId,
+            make_active: makeActiveInput.checked
+        };
         if (scheduledInput.value) {
             const scheduledDate = new Date(scheduledInput.value);
             if (scheduledDate <= new Date()) {
@@ -289,6 +318,7 @@
                 `Завдання #${publication.id} створено. Статус: ${statusNames[publication.status] || publication.status}.`
             );
             form.reset();
+            makeActiveInput.checked = true;
             await Promise.all([loadDrafts(), loadPublications()]);
         } catch (error) {
             showMessage(formMessage, error.message, true);
@@ -296,6 +326,21 @@
     });
 
     body.addEventListener("click", async event => {
+        const retryButton = event.target.closest("[data-retry-id]");
+        if (retryButton) {
+            const id = retryButton.dataset.retryId;
+            retryButton.disabled = true;
+            try {
+                await apiRequest(`/api/publications/${id}/retry`, { method: "POST" });
+                showMessage(listMessage, `Завдання #${id} знову в черзі.`);
+                await loadPublications();
+            } catch (error) {
+                showMessage(listMessage, error.message, true);
+                retryButton.disabled = false;
+            }
+            return;
+        }
+
         const button = event.target.closest("[data-cancel-id]");
         if (!button) return;
 

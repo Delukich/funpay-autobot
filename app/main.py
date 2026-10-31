@@ -101,7 +101,7 @@ def publications_page(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="publications.html",
-        context={},
+        context={"worker_enabled": settings.PUBLICATION_WORKER_ENABLED},
     )
 
 
