@@ -1,8 +1,17 @@
-﻿from dataclasses import dataclass
+from dataclasses import dataclass
 from html.parser import HTMLParser
 import json
 
 import httpx
+
+from app.integrations.funpay.offers import (
+    FunPayPageError,
+    OfferForm,
+    OfferSaveResult,
+    OwnOffer,
+    parse_offer_form,
+    parse_own_offers,
+)
 
 
 class _AppDataParser(HTMLParser):
@@ -36,24 +45,55 @@ class FunPayAccountInfo:
 
 
 class FunPayClient:
+    """HTTP client for the FunPay web interface.
+
+    One instance keeps one HTTP session: the CSRF token of an offer form
+    is valid only within the session that loaded the form. Use it as a
+    context manager or call close().
+    """
+
     BASE_URL = "https://funpay.com/"
 
-    def __init__(self, golden_key: str, timeout: float = 20.0):
+    def __init__(
+        self,
+        golden_key: str,
+        timeout: float = 20.0,
+        transport: httpx.BaseTransport | None = None,
+    ):
         if not golden_key or not golden_key.strip():
             raise ValueError("FunPay golden key is not configured.")
         self._golden_key = golden_key.strip()
         self._timeout = timeout
+        self._transport = transport
+        self._http: httpx.Client | None = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self.close()
+
+    def close(self) -> None:
+        if self._http is not None:
+            self._http.close()
+            self._http = None
+
+    @property
+    def http(self) -> httpx.Client:
+        if self._http is None:
+            self._http = httpx.Client(
+                timeout=self._timeout,
+                follow_redirects=True,
+                headers={"User-Agent": "Mozilla/5.0"},
+                cookies={"golden_key": self._golden_key},
+                transport=self._transport,
+            )
+        return self._http
 
     def _get_page(self, url: str) -> str:
-        with httpx.Client(
-            timeout=self._timeout,
-            follow_redirects=True,
-            headers={"User-Agent": "Mozilla/5.0"},
-            cookies={"golden_key": self._golden_key},
-        ) as client:
-            response = client.get(url)
-            response.raise_for_status()
-            return response.text
+        response = self.http.get(url)
+        response.raise_for_status()
+        return response.text
 
     def get_homepage_html(self) -> str:
         return self._get_page(self.BASE_URL)
@@ -76,3 +116,51 @@ class FunPayClient:
             user_id=user_id,
             locale=parser.data.get("locale"),
         )
+
+    def offer_edit_url(self, node_id: int, offer_id: int | None = None) -> str:
+        url = f"{self.BASE_URL}lots/offerEdit?node={node_id}"
+        if offer_id is not None:
+            url += f"&offer={offer_id}"
+        return url
+
+    def get_offer_form(
+        self,
+        node_id: int,
+        offer_id: int | None = None,
+    ) -> OfferForm:
+        """Load the offer form of a lots subcategory (new or existing offer)."""
+
+        return parse_offer_form(self._get_page(self.offer_edit_url(node_id, offer_id)))
+
+    def save_offer(
+        self,
+        form: OfferForm,
+        values: dict[str, str | bool],
+        node_id: int,
+    ) -> OfferSaveResult:
+        """Submit an offer form loaded by this client with `values` applied."""
+
+        response = self.http.post(
+            form.action,
+            data=form.to_post_data(values),
+            headers={
+                # The site's own offer editor sends the form via AJAX.
+                "X-Requested-With": "XMLHttpRequest",
+                "Referer": self.offer_edit_url(node_id),
+            },
+        )
+        response.raise_for_status()
+
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise FunPayPageError(
+                "FunPay повернув не JSON у відповідь на збереження лота."
+            ) from exc
+
+        return OfferSaveResult.from_json(data)
+
+    def get_own_offers(self, node_id: int) -> list[OwnOffer]:
+        """Seller's own offers (active and inactive) in a lots subcategory."""
+
+        return parse_own_offers(self._get_page(f"{self.BASE_URL}lots/{node_id}/trade"))

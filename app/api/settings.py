@@ -84,9 +84,8 @@ def get_funpay_status():
         }
 
     try:
-        account = FunPayClient(
-            settings.FUNPAY_GOLDEN_KEY
-        ).get_account_info()
+        with FunPayClient(settings.FUNPAY_GOLDEN_KEY) as client:
+            account = client.get_account_info()
 
         return {
             "configured": True,

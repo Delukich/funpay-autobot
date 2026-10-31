@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 
 from app.integrations.funpay.client import (
     FunPayClient,
@@ -55,10 +55,7 @@ def test_account_info_from_mocked_response(monkeypatch):
         def __init__(self, **kwargs):
             self.kwargs = kwargs
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
+        def close(self):
             pass
 
         def get(self, url):
@@ -70,7 +67,8 @@ def test_account_info_from_mocked_response(monkeypatch):
         FakeClient,
     )
 
-    account = FunPayClient("test-key").get_account_info()
+    with FunPayClient("test-key") as client:
+        account = client.get_account_info()
 
     assert account.user_id == 21909547
     assert account.locale == "uk"

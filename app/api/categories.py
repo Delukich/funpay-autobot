@@ -1,4 +1,4 @@
-﻿import logging
+import logging
 from collections.abc import Generator
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -90,8 +90,8 @@ def sync_categories(db: Session = Depends(get_db)):
         )
 
     try:
-        client = FunPayClient(settings.FUNPAY_GOLDEN_KEY)
-        result = sync_funpay_categories(db, client)
+        with FunPayClient(settings.FUNPAY_GOLDEN_KEY) as client:
+            result = sync_funpay_categories(db, client)
     except CategorySyncError as exc:
         logger.warning("FunPay category sync rejected: %s", exc.message)
         raise HTTPException(
