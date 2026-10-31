@@ -1,790 +1,534 @@
-<!doctype html>
-<html lang="uk">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Чернетки — FunPay AutoBot</title>
-    <link rel="stylesheet" href="/static/style.css" />
-    <style>
-      main {
-        max-width: 1000px;
-        margin: auto;
-        padding: 28px;
-      }
+{% extends "base.html" %}
 
-      form {
-        display: grid;
-        gap: 12px;
-        margin: 24px 0;
-      }
+{% block title %}Чернетки{% endblock %}
+{% block eyebrow %}Підготовка оголошень{% endblock %}
+{% block lead %}
+<p class="lead">
+  Чернетка — це майбутній лот на FunPay. Обери товар, перевір тексти, ціну й
+  категорію, а потім познач чернетку готовою до публікації.
+</p>
+{% endblock %}
 
-      input,
-      select,
-      textarea,
-      button {
-        box-sizing: border-box;
-        width: 100%;
-        padding: 12px;
-        border-radius: 8px;
-      }
+{% block content %}
+<section class="panel">
+  <h2 id="form-heading">Нова чернетка</h2>
 
-      input,
-      select,
-      textarea {
-        background: #202127;
-        color: white;
-        border: 1px solid #444;
-      }
+  <form id="draft-form" class="form-grid">
+    <div class="field">
+      <label for="product">Товар</label>
+      <select id="product" name="product_id" required>
+        <option value="">Завантаження товарів...</option>
+      </select>
+    </div>
 
-      textarea {
-        min-height: 140px;
-        resize: vertical;
-      }
+    <div class="field">
+      <label for="price">Ціна <span id="price-currency"></span></label>
+      <input id="price" name="price" type="number" min="0" step="0.01" />
+      <p class="field-hint">У валюті акаунта FunPay.</p>
+    </div>
 
-      button {
-        cursor: pointer;
-      }
+    <div class="field span-all">
+      <label for="title">Заголовок</label>
+      <input id="title" name="title" maxlength="200" required />
+    </div>
 
-      button:disabled {
-        cursor: not-allowed;
-        opacity: 0.6;
-      }
+    <div class="field span-all">
+      <label for="description">Опис</label>
+      <textarea id="description" name="description" required></textarea>
+    </div>
 
-      article {
-        border: 1px solid #444;
-        border-radius: 10px;
-        padding: 16px;
-        margin: 12px 0;
-      }
+    <div class="field span-all">
+      <label for="title-en">Заголовок англійською</label>
+      <input id="title-en" name="title_en" maxlength="200" />
+      <p class="field-hint">Необов'язково: якщо порожньо, FunPay отримає основний заголовок.</p>
+    </div>
 
-      article h3 {
-        overflow-wrap: anywhere;
-      }
+    <div class="field span-all">
+      <label for="description-en">Опис англійською</label>
+      <textarea id="description-en" name="description_en"></textarea>
+      <p class="field-hint">Необов'язково: якщо порожньо, FunPay отримає основний опис.</p>
+    </div>
 
-      .muted {
-        opacity: 0.7;
-      }
+    <div class="field">
+      <label for="amount">Наявність, шт.</label>
+      <input id="amount" name="amount" type="number" min="1" step="1" placeholder="1" />
+    </div>
 
-      .actions {
-        display: flex;
-        gap: 10px;
-        flex-wrap: wrap;
-        margin-top: 12px;
-      }
-
-      .actions button {
-        width: auto;
-      }
-
-      .danger {
-        border: 1px solid #a94442;
-      }
-
-      .description {
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-      }
-
-      .filters {
-        display: grid;
-        gap: 10px;
-        margin: 16px 0 24px;
-        padding: 16px;
-        border: 1px solid #444;
-        border-radius: 10px;
-      }
-
-      #results-count {
-        margin: 12px 0;
-      }
-
-      #message {
-        min-height: 1.5em;
-      }
-    </style>
-  </head>
-  <body class="has-sidebar">
-    <aside class="sidebar">
-  <h2>FunPay AutoBot</h2>
-  <nav>
-    <a href="/">&#1043;&#1086;&#1083;&#1086;&#1074;&#1085;&#1072;</a>
-    <a href="/products">&#1058;&#1086;&#1074;&#1072;&#1088;&#1080;</a>
-    <a href="/drafts" class="active">&#1063;&#1077;&#1088;&#1085;&#1077;&#1090;&#1082;&#1080;</a>
-    <a href="/publications">&#1055;&#1091;&#1073;&#1083;&#1110;&#1082;&#1072;&#1094;&#1110;&#1111;</a>
-      <a href="/settings">&#1053;&#1072;&#1083;&#1072;&#1096;&#1090;&#1091;&#1074;&#1072;&#1085;&#1085;&#1103;</a>
-  </nav>
-  <div class="sidebar-footer">&#1050;&#1077;&#1088;&#1091;&#1074;&#1072;&#1085;&#1085;&#1103; &#1087;&#1088;&#1086;&#1076;&#1072;&#1078;&#1072;&#1084;&#1080;</div>
-</aside>
-
-    <main class="drafts-page">
-      <p><a href="/">← Головна</a> · <a href="/products">Товари</a></p>
-
-      <h1>Чернетки оголошень</h1>
-      <p class="muted">
-        Створюй, редагуй і готуй тексти оголошень до публікації.
-      </p>
-
-      <h2 id="form-heading">Нова чернетка</h2>
-
-      <form id="draft-form">
-        <label for="product">Товар</label>
-        <select id="product" name="product_id" required>
-          <option value="">Завантаження товарів...</option>
-        </select>
-
-        <label for="title">Заголовок</label>
+    <div class="field span-all">
+      <label for="category-search">Категорія FunPay</label>
+      <div class="category-picker" id="category-picker">
+        <div class="category-picker-selected" hidden></div>
         <input
-          id="title"
-          name="title"
-          maxlength="200"
-          placeholder="Заголовок оголошення"
-          required
-        />
-
-        <label for="description">Опис</label>
-        <textarea
-          id="description"
-          name="description"
-          placeholder="Опис оголошення"
-          required
-        ></textarea>
-
-        <label for="title-en">Заголовок англійською (необов'язково)</label>
-        <input
-          id="title-en"
-          name="title_en"
-          maxlength="200"
-          placeholder="Якщо порожньо, FunPay отримає основний заголовок"
-        />
-
-        <label for="description-en">Опис англійською (необов'язково)</label>
-        <textarea
-          id="description-en"
-          name="description_en"
-          placeholder="Якщо порожньо, FunPay отримає основний опис"
-        ></textarea>
-
-        <label for="price">Ціна <span id="price-currency"></span></label>
-        <input
-          id="price"
-          name="price"
-          type="number"
-          min="0"
-          step="0.01"
-          placeholder="Ціна у валюті акаунта FunPay"
-        />
-
-        <label for="amount">Наявність, шт.</label>
-        <input
-          id="amount"
-          name="amount"
-          type="number"
-          min="1"
-          step="1"
-          placeholder="1"
-        />
-
-        <label for="category-search">Категорія FunPay</label>
-        <div class="category-picker" id="category-picker">
-          <div class="category-picker-selected" hidden></div>
-          <input
-            id="category-search"
-            class="category-picker-input"
-            type="search"
-            placeholder="Почни вводити назву гри або категорії..."
-          />
-          <ul class="category-picker-results" hidden></ul>
-        </div>
-
-        <fieldset id="extra-fields" class="offer-extra-fields" hidden>
-          <legend>Поля категорії на FunPay</legend>
-          <p id="extra-fields-status" class="muted"></p>
-          <div id="extra-fields-list" class="offer-extra-fields-list"></div>
-        </fieldset>
-
-        <div class="actions">
-          <button id="save-button" type="submit">Зберегти чернетку</button>
-          <button id="cancel-button" type="button" hidden>
-            Скасувати редагування
-          </button>
-        </div>
-      </form>
-
-      <p id="message" role="status" aria-live="polite"></p>
-
-      <h2>Збережені чернетки</h2>
-
-      <div class="filters">
-        <label for="search">Пошук за заголовком та описом</label>
-        <input
-          id="search"
+          id="category-search"
+          class="category-picker-input"
           type="search"
-          placeholder="Введи пошуковий запит..."
+          placeholder="Почни вводити назву гри або категорії..."
         />
-
-        <label for="status-filter">Статус</label>
-        <select id="status-filter">
-          <option value="">Усі статуси</option>
-          <option value="draft">Чернетка</option>
-          <option value="ready">Готова</option>
-          <option value="published">Опублікована</option>
-        </select>
-
-        <label for="product-filter">Товар</label>
-        <select id="product-filter">
-          <option value="">Усі товари</option>
-        </select>
-
-        <button id="reset-filters" type="button">Скинути фільтри</button>
+        <ul class="category-picker-results" hidden></ul>
       </div>
+    </div>
 
-      <p id="results-count" class="muted"></p>
-      <section id="draft-list">Завантаження...</section>
-    </main>
+    <fieldset id="extra-fields" class="span-all" hidden>
+      <legend>Поля категорії на FunPay</legend>
+      <p id="extra-fields-status" class="field-hint"></p>
+      <div id="extra-fields-list" class="form-grid"></div>
+    </fieldset>
 
-    <script src="/static/category-picker.js"></script>
-    <script>
-      const form = document.getElementById("draft-form");
-      const productSelect = document.getElementById("product");
-      const titleInput = document.getElementById("title");
-      const descriptionInput = document.getElementById("description");
-      const priceInput = document.getElementById("price");
-      const titleEnInput = document.getElementById("title-en");
-      const descriptionEnInput = document.getElementById("description-en");
-      const amountInput = document.getElementById("amount");
-      const priceCurrency = document.getElementById("price-currency");
-      const extraFieldset = document.getElementById("extra-fields");
-      const extraStatus = document.getElementById("extra-fields-status");
-      const extraList = document.getElementById("extra-fields-list");
-      const categoryPicker = new CategoryPicker(
-        document.getElementById("category-picker"),
-        { onChange: (category) => loadOfferForm(category) },
+    <div class="actions">
+      <button id="save-button" class="btn-primary" type="submit">Зберегти чернетку</button>
+      <button id="cancel-button" type="button" hidden>Скасувати редагування</button>
+    </div>
+  </form>
+
+  <p id="message" class="message" role="status" aria-live="polite"></p>
+</section>
+
+<section class="panel">
+  <h2>Збережені чернетки</h2>
+
+  <div class="toolbar">
+    <div class="field field-wide">
+      <label for="search">Пошук за заголовком та описом</label>
+      <input id="search" type="search" />
+    </div>
+    <div class="field">
+      <label for="status-filter">Статус</label>
+      <select id="status-filter">
+        <option value="">Усі статуси</option>
+        <option value="draft">Чернетка</option>
+        <option value="ready">Готова</option>
+        <option value="published">Опублікована</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="product-filter">Товар</label>
+      <select id="product-filter">
+        <option value="">Усі товари</option>
+      </select>
+    </div>
+    <button id="reset-filters" type="button">Скинути фільтри</button>
+  </div>
+
+  <p id="results-count" class="muted"></p>
+  <div id="draft-list" class="item-list">Завантаження...</div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/category-picker.js"></script>
+<script>
+  const STATUS_LABELS = {
+    draft: ["Чернетка", "badge"],
+    ready: ["Готова", "badge badge-success"],
+    published: ["Опублікована", "badge badge-warning"],
+  };
+
+  const form = document.getElementById("draft-form");
+  const productSelect = document.getElementById("product");
+  const titleInput = document.getElementById("title");
+  const descriptionInput = document.getElementById("description");
+  const titleEnInput = document.getElementById("title-en");
+  const descriptionEnInput = document.getElementById("description-en");
+  const priceInput = document.getElementById("price");
+  const amountInput = document.getElementById("amount");
+  const priceCurrency = document.getElementById("price-currency");
+  const extraFieldset = document.getElementById("extra-fields");
+  const extraStatus = document.getElementById("extra-fields-status");
+  const extraList = document.getElementById("extra-fields-list");
+  const draftList = document.getElementById("draft-list");
+  const message = document.getElementById("message");
+  const formHeading = document.getElementById("form-heading");
+  const saveButton = document.getElementById("save-button");
+  const cancelButton = document.getElementById("cancel-button");
+  const searchInput = document.getElementById("search");
+  const statusFilter = document.getElementById("status-filter");
+  const productFilter = document.getElementById("product-filter");
+  const resultsCount = document.getElementById("results-count");
+
+  const categoryPicker = new CategoryPicker(
+    document.getElementById("category-picker"),
+    { onChange: (category) => loadOfferForm(category) },
+  );
+
+  let draftsCache = [];
+  let productsById = new Map();
+  let editingDraftId = null;
+  let isSaving = false;
+  // Values of category-specific fields; kept while switching categories.
+  let extraValues = {};
+  let offerFormRequest = 0;
+
+  // ---------- Category-specific FunPay fields ----------
+
+  function extraControls() {
+    return [...extraList.querySelectorAll("[data-field]")];
+  }
+
+  function collectExtraFields() {
+    const controls = extraControls();
+    for (const control of controls) {
+      extraValues[control.dataset.field] = control.value;
+    }
+
+    const visible = new Set(controls.map((control) => control.dataset.field));
+    const result = {};
+    for (const [name, value] of Object.entries(extraValues)) {
+      if (visible.has(name) && String(value).trim()) result[name] = value;
+    }
+    return Object.keys(result).length ? result : null;
+  }
+
+  function renderExtraFields(fields) {
+    extraList.replaceChildren();
+
+    for (const field of fields) {
+      const id = `extra-${field.name.replace(/[^a-z0-9]+/gi, "-")}`;
+      let control;
+
+      if (field.kind === "select") {
+        control = el("select", {}, el("option", { value: "" }, "Не вибрано"));
+        for (const [value, text] of field.options) {
+          control.append(el("option", { value }, text));
+        }
+      } else if (field.kind === "textarea") {
+        control = el("textarea");
+      } else {
+        control = el("input");
+      }
+
+      control.id = id;
+      control.dataset.field = field.name;
+      control.value = extraValues[field.name] ?? "";
+
+      extraList.append(
+        el(
+          "div",
+          { className: "field" },
+          el("label", { htmlFor: id }, field.label || field.name),
+          control,
+        ),
       );
+    }
+  }
 
-      // Values of category-specific fields; kept while switching categories.
-      let extraValues = {};
-      let offerFormRequest = 0;
+  async function loadOfferForm(category) {
+    const requestId = ++offerFormRequest;
+    collectExtraFields();
+    extraList.replaceChildren();
+    priceCurrency.textContent = "";
 
-      function collectExtraFields() {
-        for (const control of extraList.querySelectorAll("[data-field]")) {
-          extraValues[control.dataset.field] = control.value;
-        }
+    if (!category || category.kind !== "lots") {
+      extraFieldset.hidden = !category;
+      extraStatus.textContent = category
+        ? "Автоматична публікація підтримує лише категорії лотів, не валюту."
+        : "";
+      return;
+    }
 
-        const visible = new Set(
-          [...extraList.querySelectorAll("[data-field]")].map(
-            (control) => control.dataset.field,
-          ),
-        );
-        const result = {};
-        for (const [name, value] of Object.entries(extraValues)) {
-          if (visible.has(name) && String(value).trim()) result[name] = value;
-        }
-        return Object.keys(result).length ? result : null;
+    extraFieldset.hidden = false;
+    extraStatus.textContent = "Завантажуємо поля категорії з FunPay...";
+
+    try {
+      const offerForm = await requestJson(`/api/categories/${category.id}/offer-form`);
+      if (requestId !== offerFormRequest) return;
+
+      priceCurrency.textContent = offerForm.currency ? `(${offerForm.currency})` : "";
+      renderExtraFields(offerForm.fields);
+      extraStatus.textContent = offerForm.fields.length
+        ? "FunPay не позначає обов'язкові поля: якщо чогось бракує, це буде видно в результаті публікації."
+        : "У цій категорії немає додаткових полів.";
+    } catch (error) {
+      if (requestId !== offerFormRequest) return;
+      extraStatus.textContent = `Не вдалося завантажити поля категорії: ${error.message}`;
+    }
+  }
+
+  // ---------- Form ----------
+
+  function setFormBusy(busy) {
+    isSaving = busy;
+    for (const control of form.elements) control.disabled = busy;
+    productSelect.disabled = busy || editingDraftId !== null;
+    categoryPicker.setDisabled(busy);
+    cancelButton.disabled = busy;
+
+    saveButton.textContent = busy
+      ? "Зберігаємо..."
+      : editingDraftId === null
+        ? "Зберегти чернетку"
+        : "Зберегти зміни";
+  }
+
+  function resetForm() {
+    editingDraftId = null;
+    form.reset();
+    categoryPicker.clear();
+    extraValues = {};
+    loadOfferForm(null);
+
+    formHeading.textContent = "Нова чернетка";
+    cancelButton.hidden = true;
+    setFormBusy(false);
+  }
+
+  function startEditing(draft) {
+    editingDraftId = draft.id;
+
+    formHeading.textContent = `Редагування чернетки №${draft.id}`;
+    productSelect.value = String(draft.product_id);
+    titleInput.value = draft.title;
+    descriptionInput.value = draft.description;
+    titleEnInput.value = draft.title_en ?? "";
+    descriptionEnInput.value = draft.description_en ?? "";
+    priceInput.value = draft.price ?? "";
+    amountInput.value = draft.amount ?? "";
+    categoryPicker.setCategory(draft.category);
+    extraValues = { ...(draft.extra_fields || {}) };
+    extraList.replaceChildren();
+    loadOfferForm(draft.category);
+
+    // Товар уже пов'язаний із чернеткою — змінювати його не дозволяємо.
+    cancelButton.hidden = false;
+    setFormBusy(false);
+    setMessage(message, `Редагуємо чернетку №${draft.id}.`);
+    form.scrollIntoView({ behavior: "smooth", block: "start" });
+    titleInput.focus({ preventScroll: true });
+  }
+
+  async function loadProducts() {
+    const products = await requestJson("/api/products");
+    productsById = new Map(products.map((product) => [Number(product.id), product]));
+
+    productSelect.replaceChildren(
+      el("option", { value: "" }, products.length ? "Обери товар" : "Спочатку додай товар"),
+    );
+    productFilter.replaceChildren(el("option", { value: "" }, "Усі товари"));
+
+    for (const product of products) {
+      const label = `${product.name} (#${product.id})`;
+      productSelect.append(el("option", { value: String(product.id) }, label));
+      productFilter.append(el("option", { value: String(product.id) }, label));
+    }
+
+    productSelect.disabled = products.length === 0;
+  }
+
+  // A new draft starts from the product's data; filled fields are kept.
+  productSelect.addEventListener("change", () => {
+    if (editingDraftId !== null) return;
+
+    const product = productsById.get(Number(productSelect.value));
+    if (!product) return;
+
+    if (!titleInput.value.trim()) titleInput.value = product.name;
+    if (!descriptionInput.value.trim()) descriptionInput.value = product.description ?? "";
+    if (!priceInput.value) priceInput.value = product.sale_price ?? "";
+    if (categoryPicker.value === null && product.category) {
+      categoryPicker.setCategory(product.category);
+      loadOfferForm(product.category);
+    }
+  });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (isSaving) return;
+
+    const cleanTitle = titleInput.value.trim();
+    const cleanDescription = descriptionInput.value.trim();
+    const priceValue = priceInput.value.trim();
+
+    if (!cleanTitle || !cleanDescription) {
+      setMessage(message, "Заповни заголовок та опис.", "error");
+      return;
+    }
+
+    if (priceValue && !(Number(priceValue) >= 0)) {
+      setMessage(message, "Ціна не може бути від'ємною.", "error");
+      return;
+    }
+
+    const isEditing = editingDraftId !== null;
+    const payload = {
+      title: cleanTitle,
+      description: cleanDescription,
+      price: priceValue || null,
+      funpay_subcategory_id: categoryPicker.value,
+      title_en: titleEnInput.value.trim() || null,
+      description_en: descriptionEnInput.value.trim() || null,
+      amount: amountInput.value ? Number(amountInput.value) : null,
+      extra_fields: collectExtraFields(),
+    };
+
+    if (!isEditing) {
+      payload.product_id = Number(productSelect.value);
+      if (!payload.product_id) {
+        setMessage(message, "Спочатку обери товар.", "error");
+        return;
       }
-
-      function renderExtraFields(fields) {
-        extraList.replaceChildren();
-
-        for (const field of fields) {
-          const id = `extra-${field.name.replace(/[^a-z0-9]+/gi, "-")}`;
-          const label = document.createElement("label");
-          label.htmlFor = id;
-          label.textContent = field.label || field.name;
-
-          let control;
-          if (field.kind === "select") {
-            control = document.createElement("select");
-            const empty = document.createElement("option");
-            empty.value = "";
-            empty.textContent = "Не вибрано";
-            control.append(empty);
-            for (const [value, text] of field.options) {
-              const option = document.createElement("option");
-              option.value = value;
-              option.textContent = text;
-              control.append(option);
-            }
-          } else if (field.kind === "textarea") {
-            control = document.createElement("textarea");
-          } else {
-            control = document.createElement("input");
-          }
-
-          control.id = id;
-          control.dataset.field = field.name;
-          control.value = extraValues[field.name] ?? "";
-          extraList.append(label, control);
-        }
-      }
-
-      async function loadOfferForm(category) {
-        const requestId = ++offerFormRequest;
-        collectExtraFields();
-        extraList.replaceChildren();
-        priceCurrency.textContent = "";
-
-        if (!category || category.kind !== "lots") {
-          extraFieldset.hidden = !category;
-          extraStatus.textContent = category
-            ? "Автоматична публікація підтримує лише категорії лотів, не валюту."
-            : "";
-          return;
-        }
-
-        extraFieldset.hidden = false;
-        extraStatus.textContent = "Завантажуємо поля категорії з FunPay...";
-
-        try {
-          const form = await requestJson(
-            `/api/categories/${category.id}/offer-form`,
-          );
-          if (requestId !== offerFormRequest) return;
-
-          priceCurrency.textContent = form.currency ? `(${form.currency})` : "";
-          renderExtraFields(form.fields);
-          extraStatus.textContent = form.fields.length
-            ? "FunPay не позначає обов'язкові поля: якщо чогось бракує, це буде видно в результаті публікації."
-            : "У цій категорії немає додаткових полів.";
-        } catch (error) {
-          if (requestId !== offerFormRequest) return;
-          extraStatus.textContent = `Не вдалося завантажити поля категорії: ${error.message}`;
-        }
-      }
-      const draftList = document.getElementById("draft-list");
-      const message = document.getElementById("message");
-      const formHeading = document.getElementById("form-heading");
-      const saveButton = document.getElementById("save-button");
-      const cancelButton = document.getElementById("cancel-button");
-      const searchInput = document.getElementById("search");
-      const statusFilter = document.getElementById("status-filter");
-      const productFilter = document.getElementById("product-filter");
-      const resetFiltersButton = document.getElementById("reset-filters");
-      const resultsCount = document.getElementById("results-count");
-
-      let draftsCache = [];
-
-      let editingDraftId = null;
-      let isSaving = false;
-      let productsById = new Map();
-
-      async function requestJson(url, options = {}) {
-        const response = await fetch(url, options);
-
-        if (response.status === 204) {
-          if (!response.ok) {
-            throw new Error("Не вдалося виконати операцію.");
-          }
-          return null;
-        }
-
-        const contentType = response.headers.get("content-type") || "";
-        let data = null;
-
-        if (contentType.includes("application/json")) {
-          data = await response.json();
-        }
-
-        if (!response.ok) {
-          const detail = data?.detail;
-          const errorMessage = Array.isArray(detail)
-            ? detail.map((item) => item.msg).join("; ")
-            : detail;
-
-          throw new Error(errorMessage || "Сталася помилка.");
-        }
-
-        return data;
-      }
-
-      function setMessage(text) {
-        message.textContent = text;
-      }
-
-      function setFormBusy(busy) {
-        isSaving = busy;
-        saveButton.disabled = busy;
-        cancelButton.disabled = busy;
-        productSelect.disabled = busy || editingDraftId !== null;
-        titleInput.disabled = busy;
-        descriptionInput.disabled = busy;
-        priceInput.disabled = busy;
-        titleEnInput.disabled = busy;
-        descriptionEnInput.disabled = busy;
-        amountInput.disabled = busy;
-        extraFieldset.disabled = busy;
-        categoryPicker.setDisabled(busy);
-
-        saveButton.textContent = busy
-          ? "Зберігаємо..."
-          : editingDraftId === null
-            ? "Зберегти чернетку"
-            : "Зберегти зміни";
-      }
-
-      function resetForm() {
-        editingDraftId = null;
-        form.reset();
-        categoryPicker.clear();
-        extraValues = {};
-        loadOfferForm(null);
-
-        formHeading.textContent = "Нова чернетка";
-        cancelButton.hidden = true;
-        productSelect.disabled = false;
-
-        setFormBusy(false);
-      }
-
-      function startEditing(draft) {
-        editingDraftId = draft.id;
-
-        formHeading.textContent = `Редагування чернетки №${draft.id}`;
-        productSelect.value = String(draft.product_id);
-        titleInput.value = draft.title;
-        descriptionInput.value = draft.description;
-        priceInput.value = draft.price ?? "";
-        titleEnInput.value = draft.title_en ?? "";
-        descriptionEnInput.value = draft.description_en ?? "";
-        amountInput.value = draft.amount ?? "";
-        categoryPicker.setCategory(draft.category);
-        extraValues = { ...(draft.extra_fields || {}) };
-        extraList.replaceChildren();
-        loadOfferForm(draft.category);
-
-        // Товар уже пов'язаний із чернеткою — змінювати його
-        // під час звичайного редагування не дозволяємо.
-        productSelect.disabled = true;
-        cancelButton.hidden = false;
-
-        setFormBusy(false);
-        titleInput.focus();
-        setMessage(`Редагуємо чернетку №${draft.id}.`);
-        form.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-
-      async function loadProducts() {
-        const products = await requestJson("/api/products");
-
-        productsById = new Map(
-          products.map((product) => [Number(product.id), product]),
-        );
-
-        productSelect.replaceChildren();
-        productFilter.replaceChildren();
-
-        const placeholder = document.createElement("option");
-        placeholder.value = "";
-        placeholder.textContent = products.length
-          ? "Обери товар"
-          : "Спочатку додай товар";
-        productSelect.append(placeholder);
-
-        const allProducts = document.createElement("option");
-        allProducts.value = "";
-        allProducts.textContent = "Усі товари";
-        productFilter.append(allProducts);
-
-        for (const product of products) {
-          const option = document.createElement("option");
-          option.value = String(product.id);
-          option.textContent = `${product.name} (#${product.id})`;
-          productSelect.append(option);
-
-          const filterOption = document.createElement("option");
-          filterOption.value = String(product.id);
-          filterOption.textContent = `${product.name} (#${product.id})`;
-          productFilter.append(filterOption);
-        }
-
-        productSelect.disabled = products.length === 0;
-      }
-
-      async function loadDrafts() {
-        draftsCache = await requestJson("/api/drafts");
-        renderDrafts();
-      }
-
-      function renderDrafts() {
-        const query = searchInput.value.trim().toLocaleLowerCase("uk");
-        const selectedStatus = statusFilter.value;
-        const selectedProduct = productFilter.value;
-
-        const filteredDrafts = draftsCache.filter((draft) => {
-          const text = `${draft.title} ${draft.description}`.toLocaleLowerCase(
-            "uk",
-          );
-
-          const matchesSearch = text.includes(query);
-          const matchesStatus =
-            !selectedStatus || draft.status === selectedStatus;
-          const matchesProduct =
-            !selectedProduct || String(draft.product_id) === selectedProduct;
-
-          return matchesSearch && matchesStatus && matchesProduct;
-        });
-
-        draftList.replaceChildren();
-
-        resultsCount.textContent = `Показано ${filteredDrafts.length} із ${draftsCache.length} чернеток`;
-
-        if (!filteredDrafts.length) {
-          draftList.textContent = draftsCache.length
-            ? "За заданими умовами нічого не знайдено."
-            : "Чернеток поки немає.";
-          return;
-        }
-
-        for (const draft of filteredDrafts) {
-          const article = document.createElement("article");
-          const title = document.createElement("h3");
-          const description = document.createElement("p");
-          const meta = document.createElement("p");
-          const actions = document.createElement("div");
-          const editButton = document.createElement("button");
-          const statusButton = document.createElement("button");
-          const deleteButton = document.createElement("button");
-
-          const product = productsById.get(Number(draft.product_id));
-          const productName = product
-            ? product.name
-            : `Товар №${draft.product_id} (не знайдено)`;
-
-          const statusLabels = {
-            draft: "Чернетка",
-            ready: "Готова",
-            published: "Опублікована",
-          };
-
-          title.textContent = draft.title;
-          description.textContent = draft.description;
-          description.className = "description";
-
-          const priceText =
-            draft.price === null
-              ? "ціну не вказано"
-              : `${draft.price} ${product?.currency ?? ""}`.trim();
-          const categoryText = draft.category
-            ? CategoryPicker.formatLabel(draft.category)
-            : "категорію не обрано";
-
-          meta.textContent =
-            `${productName} · ${priceText} · ${categoryText} · Статус: ` +
-            `${statusLabels[draft.status] || draft.status} · ID: ${draft.id}`;
-          meta.className = "muted";
-
-          const warning = document.createElement("p");
-          warning.className = "draft-warning";
-          warning.hidden = !draft.readiness_errors.length;
-          warning.textContent = draft.status === "ready"
-            ? `Не можна опублікувати: ${draft.readiness_errors.join(" ")}`
-            : `Щоб позначити готовою: ${draft.readiness_errors.join(" ")}`;
-
-          editButton.type = "button";
-          editButton.textContent = "Редагувати";
-          editButton.addEventListener("click", () => {
-            if (!isSaving) startEditing(draft);
-          });
-
-          statusButton.type = "button";
-          statusButton.textContent =
-            draft.status === "ready"
-              ? "Повернути в чернетки"
-              : "Позначити як готову";
-
-          const locked = draft.status !== "draft" && draft.status !== "ready";
-          statusButton.disabled = locked;
-          editButton.disabled = locked;
-
-          statusButton.addEventListener("click", async () => {
-            if (isSaving || statusButton.disabled) return;
-
-            statusButton.disabled = true;
-
-            const newStatus = draft.status === "draft" ? "ready" : "draft";
-
-            try {
-              await requestJson(`/api/drafts/${draft.id}/status`, {
-                method: "PATCH",
-                headers: {
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({ status: newStatus }),
-              });
-
-              await loadDrafts();
-              setMessage(
-                newStatus === "ready"
-                  ? "Чернетку позначено як готову."
-                  : "Чернетку повернуто до чернеток.",
-              );
-            } catch (error) {
-              setMessage(error.message);
-              statusButton.disabled = false;
-            }
-          });
-
-          deleteButton.type = "button";
-          deleteButton.textContent = "Видалити";
-          deleteButton.className = "danger";
-
-          deleteButton.addEventListener("click", async () => {
-            if (isSaving) return;
-
-            if (
-              !confirm(
-                `Видалити чернетку «${draft.title}»?\n` +
-                  "Цю дію не можна скасувати.",
-              )
-            ) {
-              return;
-            }
-
-            deleteButton.disabled = true;
-            setMessage(`Видаляємо чернетку №${draft.id}...`);
-
-            try {
-              await requestJson(`/api/drafts/${draft.id}`, {
-                method: "DELETE",
-              });
-
-              if (editingDraftId === draft.id) {
-                resetForm();
-              }
-
-              await loadDrafts();
-              setMessage(`Чернетку №${draft.id} видалено.`);
-            } catch (error) {
-              setMessage(error.message);
-              deleteButton.disabled = false;
-            }
-          });
-
-          actions.className = "actions";
-          actions.append(editButton, statusButton, deleteButton);
-          article.append(title, description, meta, warning, actions);
-          draftList.append(article);
-        }
-      }
-
-      form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-
-        if (isSaving) return;
-
-        const cleanTitle = titleInput.value.trim();
-        const cleanDescription = descriptionInput.value.trim();
-
-        if (!cleanTitle || !cleanDescription) {
-          setMessage("Заповни заголовок та опис.");
-          return;
-        }
-
-        if (cleanTitle.length > 200) {
-          setMessage("Заголовок не може перевищувати 200 символів.");
-          return;
-        }
-
-        const isEditing = editingDraftId !== null;
-        const url = isEditing ? `/api/drafts/${editingDraftId}` : "/api/drafts";
-
-        const priceValue = priceInput.value.trim();
-
-        if (priceValue && !(Number(priceValue) >= 0)) {
-          setMessage("Ціна не може бути від'ємною.");
-          return;
-        }
-
-        const payload = {
-          title: cleanTitle,
-          description: cleanDescription,
-          price: priceValue || null,
-          funpay_subcategory_id: categoryPicker.value,
-          title_en: titleEnInput.value.trim() || null,
-          description_en: descriptionEnInput.value.trim() || null,
-          amount: amountInput.value ? Number(amountInput.value) : null,
-          extra_fields: collectExtraFields(),
-        };
-
-        if (!isEditing) {
-          payload.product_id = Number(productSelect.value);
-        }
-
-        if (!isEditing && !payload.product_id) {
-          setMessage("Спочатку обери товар.");
-          return;
-        }
-
-        setFormBusy(true);
-        setMessage(isEditing ? "Зберігаємо зміни..." : "Створюємо чернетку...");
-
-        try {
-          await requestJson(url, {
-            method: isEditing ? "PUT" : "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(payload),
-          });
-
-          resetForm();
-          await loadDrafts();
-
-          setMessage(
-            isEditing ? "Зміни чернетки збережено." : "Чернетку створено.",
-          );
-        } catch (error) {
-          setMessage(error.message);
-          setFormBusy(false);
-        }
+    }
+
+    setFormBusy(true);
+    setMessage(message, isEditing ? "Зберігаємо зміни..." : "Створюємо чернетку...");
+
+    try {
+      await requestJson(isEditing ? `/api/drafts/${editingDraftId}` : "/api/drafts", {
+        method: isEditing ? "PUT" : "POST",
+        body: payload,
       });
+      resetForm();
+      await loadDrafts();
+      setMessage(message, isEditing ? "Зміни чернетки збережено." : "Чернетку створено.", "success");
+    } catch (error) {
+      setMessage(message, error.message, "error");
+      setFormBusy(false);
+    }
+  });
 
-      cancelButton.addEventListener("click", () => {
-        if (isSaving) return;
+  cancelButton.addEventListener("click", () => {
+    if (isSaving) return;
+    resetForm();
+    setMessage(message, "Редагування скасовано.");
+  });
 
-        resetForm();
-        setMessage("Редагування скасовано.");
+  // ---------- List ----------
+
+  async function loadDrafts() {
+    draftsCache = await requestJson("/api/drafts");
+    renderDrafts();
+  }
+
+  async function changeStatus(draft, button) {
+    const newStatus = draft.status === "draft" ? "ready" : "draft";
+    button.disabled = true;
+
+    try {
+      await requestJson(`/api/drafts/${draft.id}/status`, {
+        method: "PATCH",
+        body: { status: newStatus },
       });
+      await loadDrafts();
+      setMessage(
+        message,
+        newStatus === "ready" ? "Чернетку позначено як готову." : "Чернетку повернуто до чернеток.",
+        "success",
+      );
+    } catch (error) {
+      setMessage(message, error.message, "error");
+      button.disabled = false;
+    }
+  }
 
-      // A new draft starts from the product's data; filled fields are kept.
-      productSelect.addEventListener("change", () => {
-        if (editingDraftId !== null) return;
+  async function deleteDraft(draft, button) {
+    if (!confirm(`Видалити чернетку «${draft.title}»?\nЦю дію не можна скасувати.`)) return;
 
-        const product = productsById.get(Number(productSelect.value));
-        if (!product) return;
+    button.disabled = true;
+    try {
+      await requestJson(`/api/drafts/${draft.id}`, { method: "DELETE" });
+      if (editingDraftId === draft.id) resetForm();
+      await loadDrafts();
+      setMessage(message, `Чернетку №${draft.id} видалено.`, "success");
+    } catch (error) {
+      setMessage(message, error.message, "error");
+      button.disabled = false;
+    }
+  }
 
-        if (!titleInput.value.trim()) titleInput.value = product.name;
-        if (!descriptionInput.value.trim()) {
-          descriptionInput.value = product.description ?? "";
-        }
-        if (!priceInput.value) priceInput.value = product.sale_price ?? "";
-        if (categoryPicker.value === null && product.category) {
-          categoryPicker.setCategory(product.category);
-          loadOfferForm(product.category);
-        }
-      });
+  function renderDraft(draft) {
+    const product = productsById.get(Number(draft.product_id));
+    const productName = product ? product.name : `Товар №${draft.product_id} (не знайдено)`;
+    const priceText =
+      draft.price === null ? "ціну не вказано" : formatMoney(draft.price, product?.currency);
+    const categoryText = draft.category
+      ? CategoryPicker.formatLabel(draft.category)
+      : "категорію не обрано";
+    const [statusText, statusClass] = STATUS_LABELS[draft.status] || [draft.status, "badge"];
+    const locked = draft.status !== "draft" && draft.status !== "ready";
 
-      searchInput.addEventListener("input", renderDrafts);
-      statusFilter.addEventListener("change", renderDrafts);
-      productFilter.addEventListener("change", renderDrafts);
+    const editButton = el("button", { type: "button", className: "btn-small", disabled: locked }, "Редагувати");
+    editButton.addEventListener("click", () => {
+      if (!isSaving) startEditing(draft);
+    });
 
-      resetFiltersButton.addEventListener("click", () => {
-        searchInput.value = "";
-        statusFilter.value = "";
-        productFilter.value = "";
-        renderDrafts();
-      });
+    const statusButton = el(
+      "button",
+      { type: "button", className: "btn-small", disabled: locked },
+      draft.status === "ready" ? "Повернути в чернетки" : "Позначити як готову",
+    );
+    statusButton.addEventListener("click", () => changeStatus(draft, statusButton));
 
-      async function init() {
-        try {
-          await loadProducts();
-          await loadDrafts();
-        } catch (error) {
-          setMessage(`Не вдалося завантажити дані: ${error.message}`);
-          draftList.textContent = "Не вдалося завантажити чернетки.";
-        }
-      }
+    const deleteButton = el("button", { type: "button", className: "btn-small btn-danger" }, "Видалити");
+    deleteButton.addEventListener("click", () => deleteDraft(draft, deleteButton));
 
-      init();
-    </script>
-  </body>
-</html>
+    const warning = draft.readiness_errors.length
+      ? el(
+          "p",
+          { className: "text-danger" },
+          (draft.status === "ready" ? "Не можна опублікувати: " : "Щоб позначити готовою: ") +
+            draft.readiness_errors.join(" "),
+        )
+      : null;
+
+    return el(
+      "article",
+      { className: "item-card" },
+      el("h3", {}, draft.title),
+      el("p", { className: "description" }, draft.description),
+      el(
+        "p",
+        { className: "meta" },
+        el("span", { className: statusClass }, statusText),
+        ` ${productName} · ${priceText} · ${categoryText} · ID ${draft.id}`,
+      ),
+      warning,
+      el("div", { className: "actions" }, editButton, statusButton, deleteButton),
+    );
+  }
+
+  function renderDrafts() {
+    const query = searchInput.value.trim().toLocaleLowerCase("uk");
+    const selectedStatus = statusFilter.value;
+    const selectedProduct = productFilter.value;
+
+    const filtered = draftsCache.filter((draft) => {
+      const text = `${draft.title} ${draft.description}`.toLocaleLowerCase("uk");
+      return (
+        text.includes(query) &&
+        (!selectedStatus || draft.status === selectedStatus) &&
+        (!selectedProduct || String(draft.product_id) === selectedProduct)
+      );
+    });
+
+    resultsCount.textContent = `Показано ${filtered.length} із ${draftsCache.length} чернеток`;
+
+    if (!filtered.length) {
+      draftList.textContent = draftsCache.length
+        ? "За заданими умовами нічого не знайдено."
+        : "Чернеток поки немає.";
+      return;
+    }
+
+    draftList.replaceChildren(...filtered.map(renderDraft));
+  }
+
+  searchInput.addEventListener("input", renderDrafts);
+  statusFilter.addEventListener("change", renderDrafts);
+  productFilter.addEventListener("change", renderDrafts);
+
+  document.getElementById("reset-filters").addEventListener("click", () => {
+    searchInput.value = "";
+    statusFilter.value = "";
+    productFilter.value = "";
+    renderDrafts();
+  });
+
+  (async function init() {
+    try {
+      await loadProducts();
+      await loadDrafts();
+    } catch (error) {
+      setMessage(message, `Не вдалося завантажити дані: ${error.message}`, "error");
+      draftList.textContent = "Не вдалося завантажити чернетки.";
+    }
+  })();
+</script>
+{% endblock %}

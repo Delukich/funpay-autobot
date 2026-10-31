@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{% block title %}{% endblock %} — FunPay AutoBot</title>
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    {% set nav_items = [
+      ("/", "home", "Головна"),
+      ("/products", "products", "Товари"),
+      ("/drafts", "drafts", "Чернетки"),
+      ("/publications", "publications", "Публікації"),
+      ("/settings", "settings", "Налаштування"),
+    ] %}
+    <aside class="app-sidebar">
+      <a class="app-brand" href="/">FunPay AutoBot</a>
+      <nav aria-label="Розділи">
+        {% for href, key, label in nav_items %}
+        <a href="{{ href }}"{% if key == active_page %} aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </nav>
+      <div class="app-sidebar-footer">Версія {{ app_version }}</div>
+    </aside>
+
+    <main class="app-main">
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">{% block eyebrow %}{% endblock %}</p>
+          <h1>{{ self.title() }}</h1>
+          {% block lead %}{% endblock %}
+        </div>
+      </header>
+
+      {% block content %}{% endblock %}
+    </main>
+
+    <script src="/static/app.js"></script>
+    {% block scripts %}{% endblock %}
+  </body>
+</html>

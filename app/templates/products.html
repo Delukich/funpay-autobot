@@ -1,595 +1,304 @@
-<!doctype html>
-<html lang="uk">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Товари — FunPay AutoBot</title>
-    <link rel="stylesheet" href="/static/style.css" />
-    <style>
-      .products-page {
-        max-width: 1400px;
-        margin: 0 auto;
-        padding: 32px;
-      }
+{% extends "base.html" %}
 
-      .product-form {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 14px;
-        margin: 24px 0;
-      }
+{% block title %}Товари{% endblock %}
+{% block eyebrow %}Каталог{% endblock %}
+{% block lead %}
+<p class="lead">
+  Товари, з яких створюються чернетки оголошень. Прибуток рахується з
+  урахуванням комісії платформи.
+</p>
+{% endblock %}
 
-      .product-form input,
-      .product-form textarea {
-        width: 100%;
-        padding: 12px;
-        border: 1px solid #444;
-        border-radius: 8px;
-        background: #202127;
-        color: white;
-        box-sizing: border-box;
-      }
+{% block content %}
+<section class="panel">
+  <h2 id="form-heading">Новий товар</h2>
 
-      .product-form textarea {
-        min-height: 80px;
-        grid-column: 1 / -1;
-      }
+  <form id="product-form" class="form-grid">
+    <div class="field">
+      <label for="name">Назва</label>
+      <input id="name" name="name" maxlength="200" required />
+    </div>
 
-      .product-form-wide {
-        grid-column: 1 / -1;
-      }
+    <div class="field">
+      <label for="currency">Валюта</label>
+      <input id="currency" name="currency" value="USD" maxlength="10" required />
+    </div>
 
-      .product-form button {
-        padding: 12px 18px;
-        border: 0;
-        border-radius: 8px;
-        cursor: pointer;
-      }
+    <div class="field">
+      <label for="purchase-cost">Собівартість</label>
+      <input id="purchase-cost" name="purchase_cost" type="number" min="0" step="0.01" />
+    </div>
 
-      .product-table {
-        width: 100%;
-        border-collapse: collapse;
-        white-space: nowrap;
-      }
+    <div class="field">
+      <label for="sale-price">Ціна продажу</label>
+      <input id="sale-price" name="sale_price" type="number" min="0" step="0.01" />
+    </div>
 
-      .product-table th,
-      .product-table td {
-        padding: 12px;
-        border-bottom: 1px solid #444;
-        text-align: left;
-      }
+    <div class="field span-all">
+      <label for="description">Опис</label>
+      <textarea id="description" name="description"></textarea>
+    </div>
 
-      .notice {
-        margin: 12px 0;
-      }
-
-      .product-filters {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        margin: 16px 0;
-        flex-wrap: wrap;
-      }
-
-      .product-filters select {
-        padding: 10px 12px;
-        border: 1px solid #444;
-        border-radius: 8px;
-        background: #202127;
-        color: white;
-      }
-
-      .profit-positive {
-        color: #65d995;
-      }
-
-      .profit-negative {
-        color: #ff7777;
-      }
-
-      .commission-note {
-        margin: 12px 0;
-        opacity: 0.8;
-        font-size: 0.9rem;
-      }
-
-      @media (max-width: 650px) {
-        .products-page {
-          padding: 16px;
-        }
-
-        .product-form {
-          grid-template-columns: 1fr;
-        }
-      }
-    </style>
-  </head>
-  <body class="has-sidebar">
-    <aside class="sidebar">
-  <h2>FunPay AutoBot</h2>
-  <nav>
-    <a href="/">&#1043;&#1086;&#1083;&#1086;&#1074;&#1085;&#1072;</a>
-    <a href="/products" class="active">&#1058;&#1086;&#1074;&#1072;&#1088;&#1080;</a>
-    <a href="/drafts">&#1063;&#1077;&#1088;&#1085;&#1077;&#1090;&#1082;&#1080;</a>
-    <a href="/publications">&#1055;&#1091;&#1073;&#1083;&#1110;&#1082;&#1072;&#1094;&#1110;&#1111;</a>
-      <a href="/settings">&#1053;&#1072;&#1083;&#1072;&#1096;&#1090;&#1091;&#1074;&#1072;&#1085;&#1085;&#1103;</a>
-  </nav>
-  <div class="sidebar-footer">&#1050;&#1077;&#1088;&#1091;&#1074;&#1072;&#1085;&#1085;&#1103; &#1087;&#1088;&#1086;&#1076;&#1072;&#1078;&#1072;&#1084;&#1080;</div>
-</aside>
-
-    <main class="products-page">
-      <p><a href="/">← На головну</a></p>
-
-      <h1>Товари</h1>
-      <p>Додавай товари та переглядай записи, збережені в базі даних.</p>
-
-      <section class="commission-settings">
-        <h2>Налаштування комісії</h2>
-
-        <form id="commission-form">
-          <label for="commission-percent"> Комісія платформи (%) </label>
-
-          <input
-            id="commission-percent"
-            name="commission_percent"
-            type="number"
-            min="0"
-            max="100"
-            step="0.01"
-            value="0"
-            required
-          />
-
-          <button type="submit">Зберегти комісію</button>
-          <p id="commission-message" role="status"></p>
-        </form>
-      </section>
-
-      <h2>Додати товар</h2>
-
-      <form id="product-form" class="product-form">
+    <div class="field span-all">
+      <label for="category-search">Категорія FunPay за замовчуванням</label>
+      <div class="category-picker" id="category-picker">
+        <div class="category-picker-selected" hidden></div>
         <input
-          name="name"
-          placeholder="Назва товару"
-          maxlength="200"
-          required
+          id="category-search"
+          class="category-picker-input"
+          type="search"
+          placeholder="Почни вводити назву гри або категорії..."
         />
-
-        <input
-          name="currency"
-          placeholder="Валюта"
-          value="USD"
-          maxlength="10"
-          required
-        />
-
-        <input
-          name="purchase_cost"
-          type="number"
-          min="0"
-          step="0.01"
-          placeholder="Собівартість"
-        />
-
-        <input
-          name="sale_price"
-          type="number"
-          min="0"
-          step="0.01"
-          placeholder="Ціна продажу"
-        />
-
-        <textarea name="description" placeholder="Опис товару"></textarea>
-
-        <div class="category-picker product-form-wide" id="category-picker">
-          <label for="category-search">
-            Категорія FunPay за замовчуванням для нових чернеток
-          </label>
-          <div class="category-picker-selected" hidden></div>
-          <input
-            id="category-search"
-            class="category-picker-input"
-            type="search"
-            placeholder="Почни вводити назву гри або категорії..."
-          />
-          <ul class="category-picker-results" hidden></ul>
-        </div>
-
-        <button type="submit" id="product-submit">Зберегти товар</button>
-        <button type="button" id="cancel-edit" hidden>
-          Скасувати редагування
-        </button>
-      </form>
-
-      <p id="notice" class="notice" role="status" aria-live="polite"></p>
-
-      <h2>Список товарів</h2>
-
-      <div class="product-filters">
-        <label for="product-status-filter">Показати:</label>
-        <select id="product-status-filter">
-          <option value="all">Усі товари</option>
-          <option value="true">Лише активні</option>
-          <option value="false">Лише неактивні</option>
-        </select>
+        <ul class="category-picker-results" hidden></ul>
       </div>
+      <p class="field-hint">Підставляється в нові чернетки цього товару.</p>
+    </div>
 
-      <p class="commission-note"></p>
+    <div class="actions">
+      <button id="save-button" class="btn-primary" type="submit">Зберегти товар</button>
+      <button id="cancel-button" type="button" hidden>Скасувати редагування</button>
+    </div>
+  </form>
 
-      <div style="overflow-x: auto">
-        <table class="product-table">
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Назва</th>
-              <th>Собівартість</th>
-              <th>Ціна продажу</th>
-              <th>Комісія</th>
-              <th>Очікуваний прибуток</th>
-              <th>Рентабельність</th>
-              <th>Валюта</th>
-              <th>Категорія FunPay</th>
-              <th>Статус</th>
-              <th>Дії</th>
-            </tr>
-          </thead>
+  <p id="message" class="message" role="status" aria-live="polite"></p>
+</section>
 
-          <tbody id="products-list">
-            <tr>
-              <td colspan="11">Завантаження...</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </main>
+<section class="panel">
+  <h2>Список товарів</h2>
 
-    <script src="/static/category-picker.js"></script>
-    <script>
-      const form = document.getElementById("product-form");
-      const categoryPicker = new CategoryPicker(
-        document.getElementById("category-picker"),
+  <div class="toolbar">
+    <div class="field">
+      <label for="status-filter">Показати</label>
+      <select id="status-filter">
+        <option value="">Усі товари</option>
+        <option value="true">Лише активні</option>
+        <option value="false">Лише неактивні</option>
+      </select>
+    </div>
+  </div>
+
+  <p id="commission-note" class="muted"></p>
+
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Назва</th>
+          <th>Собівартість</th>
+          <th>Ціна</th>
+          <th>Комісія</th>
+          <th>Прибуток</th>
+          <th>Рентабельність</th>
+          <th>Категорія FunPay</th>
+          <th>Статус</th>
+          <th>Дії</th>
+        </tr>
+      </thead>
+      <tbody id="products-list">
+        <tr><td colspan="10">Завантаження...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/category-picker.js"></script>
+<script>
+  const COLUMNS = 10;
+  const form = document.getElementById("product-form");
+  const list = document.getElementById("products-list");
+  const message = document.getElementById("message");
+  const statusFilter = document.getElementById("status-filter");
+  const formHeading = document.getElementById("form-heading");
+  const saveButton = document.getElementById("save-button");
+  const cancelButton = document.getElementById("cancel-button");
+  const commissionNote = document.getElementById("commission-note");
+  const categoryPicker = new CategoryPicker(document.getElementById("category-picker"));
+
+  let editingProductId = null;
+
+  function formatPercent(value) {
+    if (value === null || value === undefined) return "—";
+    const amount = Number(value);
+    return Number.isFinite(amount) ? `${amount.toFixed(2)}%` : "—";
+  }
+
+  function profitCell(value, text) {
+    const amount = Number(value);
+    const className =
+      value === null || value === undefined || !Number.isFinite(amount)
+        ? "nowrap"
+        : `nowrap ${amount < 0 ? "profit-negative" : "profit-positive"}`;
+    return el("td", { className }, text);
+  }
+
+  function showRowMessage(text) {
+    list.replaceChildren(el("tr", {}, el("td", { colSpan: COLUMNS }, text)));
+  }
+
+  function resetForm() {
+    editingProductId = null;
+    form.reset();
+    categoryPicker.clear();
+    formHeading.textContent = "Новий товар";
+    saveButton.textContent = "Зберегти товар";
+    cancelButton.hidden = true;
+  }
+
+  function startEditing(product) {
+    editingProductId = product.id;
+    form.elements.name.value = product.name;
+    form.elements.currency.value = product.currency || "USD";
+    form.elements.purchase_cost.value = product.purchase_cost ?? "";
+    form.elements.sale_price.value = product.sale_price ?? "";
+    form.elements.description.value = product.description ?? "";
+    categoryPicker.setCategory(product.category);
+
+    formHeading.textContent = `Редагування товару №${product.id}`;
+    saveButton.textContent = "Зберегти зміни";
+    cancelButton.hidden = false;
+    setMessage(message, "");
+    form.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  async function changeStatus(product, button) {
+    const action = product.is_active ? "деактивувати" : "активувати";
+    if (!confirm(`${action[0].toUpperCase()}${action.slice(1)} товар «${product.name}»?`)) return;
+
+    button.disabled = true;
+    try {
+      await requestJson(`/api/products/${product.id}/status`, {
+        method: "PATCH",
+        body: { is_active: !product.is_active },
+      });
+      setMessage(message, `Статус товару «${product.name}» змінено.`, "success");
+      await loadProducts();
+    } catch (error) {
+      setMessage(message, error.message, "error");
+      button.disabled = false;
+    }
+  }
+
+  async function deleteProduct(product, button) {
+    if (!confirm(`Видалити товар «${product.name}»? Цю дію не можна скасувати.`)) return;
+
+    button.disabled = true;
+    try {
+      await requestJson(`/api/products/${product.id}`, { method: "DELETE" });
+      if (editingProductId === product.id) resetForm();
+      setMessage(message, `Товар «${product.name}» видалено.`, "success");
+      await loadProducts();
+    } catch (error) {
+      setMessage(message, error.message, "error");
+      button.disabled = false;
+    }
+  }
+
+  function renderProduct(product) {
+    const currency = product.currency || "USD";
+
+    const editButton = el("button", { type: "button", className: "btn-small" }, "Редагувати");
+    editButton.addEventListener("click", () => startEditing(product));
+
+    const statusButton = el(
+      "button",
+      { type: "button", className: "btn-small" },
+      product.is_active ? "Деактивувати" : "Активувати",
+    );
+    statusButton.addEventListener("click", () => changeStatus(product, statusButton));
+
+    const deleteButton = el("button", { type: "button", className: "btn-small btn-danger" }, "Видалити");
+    deleteButton.addEventListener("click", () => deleteProduct(product, deleteButton));
+
+    return el(
+      "tr",
+      {},
+      el("td", {}, String(product.id)),
+      el("td", {}, product.name),
+      el("td", { className: "nowrap" }, formatMoney(product.purchase_cost, currency)),
+      el("td", { className: "nowrap" }, formatMoney(product.sale_price, currency)),
+      el("td", { className: "nowrap" }, formatMoney(product.commission, currency)),
+      profitCell(product.net_profit, formatMoney(product.net_profit, currency)),
+      profitCell(product.profitability_percent, formatPercent(product.profitability_percent)),
+      el("td", {}, product.category ? CategoryPicker.formatLabel(product.category) : "—"),
+      el(
+        "td",
+        {},
+        el(
+          "span",
+          { className: product.is_active ? "badge badge-success" : "badge" },
+          product.is_active ? "Активний" : "Неактивний",
+        ),
+      ),
+      el("td", {}, el("div", { className: "actions" }, editButton, statusButton, deleteButton)),
+    );
+  }
+
+  async function loadProducts() {
+    const query = statusFilter.value ? `?is_active=${statusFilter.value}` : "";
+    const products = await requestJson(`/api/products${query}`);
+
+    if (products.length) {
+      const commission = Number(products[0].commission_percent);
+      commissionNote.textContent =
+        `Комісія платформи: ${commission.toFixed(2)}%. Змінити її можна в налаштуваннях.`;
+    }
+
+    if (!products.length) {
+      showRowMessage("Товарів поки немає.");
+      return;
+    }
+
+    list.replaceChildren(...products.map(renderProduct));
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    const data = new FormData(form);
+    const payload = {
+      name: data.get("name").trim(),
+      currency: data.get("currency").trim(),
+      description: data.get("description").trim() || null,
+      purchase_cost: data.get("purchase_cost") || null,
+      sale_price: data.get("sale_price") || null,
+      funpay_subcategory_id: categoryPicker.value,
+      is_active: true,
+    };
+
+    const wasEditing = editingProductId !== null;
+    saveButton.disabled = true;
+    setMessage(message, "Зберігаємо...");
+
+    try {
+      await requestJson(
+        wasEditing ? `/api/products/${editingProductId}` : "/api/products",
+        { method: wasEditing ? "PUT" : "POST", body: payload },
       );
-      const list = document.getElementById("products-list");
-      const notice = document.getElementById("notice");
-      const statusFilter = document.getElementById("product-status-filter");
-
-      let editingProductId = null;
-
-      const submitButton = document.getElementById("product-submit");
-      const cancelEditButton = document.getElementById("cancel-edit");
-
-      function cell(value) {
-        const td = document.createElement("td");
-        td.textContent = value ?? "—";
-        return td;
-      }
-
-      function formatMoney(value, currency) {
-        if (value === null || value === undefined || value === "") {
-          return "—";
-        }
-
-        const amount = Number(value);
-
-        if (!Number.isFinite(amount)) {
-          return "—";
-        }
-
-        return `${amount.toFixed(2)} ${currency}`;
-      }
-
-      function formatPercent(value) {
-        if (value === null || value === undefined || value === "") {
-          return "—";
-        }
-
-        const amount = Number(value);
-
-        if (!Number.isFinite(amount)) {
-          return "—";
-        }
-
-        return `${amount.toFixed(2)}%`;
-      }
-
-      function profitCell(value, formatter) {
-        const td = cell(formatter(value));
-
-        if (value !== null && value !== undefined) {
-          const amount = Number(value);
-
-          if (Number.isFinite(amount)) {
-            td.classList.add(
-              amount < 0 ? "profit-negative" : "profit-positive",
-            );
-          }
-        }
-
-        return td;
-      }
-
-      async function loadProducts() {
-        const filterValue = statusFilter.value;
-        const query = filterValue === "all" ? "" : `?is_active=${filterValue}`;
-
-        const response = await fetch(`/api/products${query}`);
-
-        if (!response.ok) {
-          throw new Error("Не вдалося завантажити товари.");
-        }
-
-        const products = await response.json();
-        list.replaceChildren();
-
-        if (!products.length) {
-          const row = document.createElement("tr");
-          const emptyCell = cell("Товарів поки немає");
-          emptyCell.colSpan = 11;
-          row.append(emptyCell);
-          list.append(row);
-          return;
-        }
-
-        for (const product of products) {
-          const currency = product.currency || "USD";
-          const row = document.createElement("tr");
-
-          row.append(
-            cell(product.id),
-            cell(product.name),
-            cell(formatMoney(product.purchase_cost, currency)),
-            cell(formatMoney(product.sale_price, currency)),
-            cell(formatMoney(product.commission, currency)),
-            profitCell(product.net_profit, (value) =>
-              formatMoney(value, currency),
-            ),
-            profitCell(product.profitability_percent, formatPercent),
-            cell(currency),
-            cell(
-              product.category
-                ? CategoryPicker.formatLabel(product.category)
-                : null,
-            ),
-            cell(product.is_active ? "Активний" : "Неактивний"),
-          );
-
-          const actionsCell = document.createElement("td");
-          const editButton = document.createElement("button");
-
-          editButton.type = "button";
-          editButton.textContent = "Редагувати";
-
-          editButton.addEventListener("click", () => {
-            editingProductId = product.id;
-
-            form.elements.name.value = product.name;
-            form.elements.currency.value = product.currency || "USD";
-            form.elements.purchase_cost.value = product.purchase_cost ?? "";
-            form.elements.sale_price.value = product.sale_price ?? "";
-            form.elements.description.value = product.description ?? "";
-            categoryPicker.setCategory(product.category);
-
-            submitButton.textContent = "Зберегти зміни";
-            cancelEditButton.hidden = false;
-            notice.textContent = `Редагуємо товар №${product.id}`;
-
-            form.scrollIntoView({ behavior: "smooth", block: "center" });
-          });
-
-          const statusButton = document.createElement("button");
-          statusButton.type = "button";
-          statusButton.textContent = product.is_active
-            ? "Деактивувати"
-            : "Активувати";
-
-          statusButton.addEventListener("click", async () => {
-            const action = product.is_active ? "деактивувати" : "активувати";
-
-            if (
-              !window.confirm(
-                `Ви впевнені, що хочете ${action} товар "${product.name}"?`,
-              )
-            ) {
-              return;
-            }
-
-            statusButton.disabled = true;
-
-            try {
-              const response = await fetch(
-                `/api/products/${product.id}/status`,
-                {
-                  method: "PATCH",
-                  headers: {
-                    "Content-Type": "application/json",
-                  },
-                  body: JSON.stringify({
-                    is_active: !product.is_active,
-                  }),
-                },
-              );
-
-              const result = await response.json();
-
-              if (!response.ok) {
-                throw new Error(
-                  typeof result.detail === "string"
-                    ? result.detail
-                    : "Не вдалося змінити статус товару.",
-                );
-              }
-
-              notice.textContent = `Статус товару "${product.name}" змінено.`;
-              await loadProducts();
-            } catch (error) {
-              notice.textContent = error.message;
-              statusButton.disabled = false;
-            }
-          });
-
-          actionsCell.append(editButton, statusButton);
-          row.append(actionsCell);
-          list.append(row);
-        }
-      }
-
-      async function loadCommission() {
-        const message = document.getElementById("commission-message");
-
-        try {
-          const response = await fetch("/api/settings/commission");
-
-          if (!response.ok) {
-            throw new Error("Не вдалося завантажити комісію.");
-          }
-
-          const settings = await response.json();
-
-          document.getElementById("commission-percent").value =
-            settings.commission_percent;
-        } catch (error) {
-          message.textContent = error.message;
-        }
-      }
-
-      document
-        .getElementById("commission-form")
-        .addEventListener("submit", async (event) => {
-          event.preventDefault();
-
-          const input = document.getElementById("commission-percent");
-          const message = document.getElementById("commission-message");
-          const commission = Number(input.value);
-
-          if (
-            input.value.trim() === "" ||
-            !Number.isFinite(commission) ||
-            commission < 0 ||
-            commission > 100
-          ) {
-            message.textContent = "Введи комісію від 0 до 100%.";
-            return;
-          }
-
-          try {
-            const response = await fetch("/api/settings/commission", {
-              method: "PUT",
-              headers: {
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                commission_percent: commission,
-              }),
-            });
-
-            if (!response.ok) {
-              throw new Error("Не вдалося зберегти комісію.");
-            }
-
-            const settings = await response.json();
-
-            input.value = settings.commission_percent;
-            message.textContent = "Комісію успішно збережено.";
-
-            await loadProducts();
-          } catch (error) {
-            message.textContent = error.message;
-          }
-        });
-
-      form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        notice.textContent = "Зберігаємо...";
-
-        const data = new FormData(form);
-
-        const payload = {
-          name: data.get("name").trim(),
-          currency: data.get("currency").trim(),
-          description: data.get("description").trim() || null,
-          purchase_cost: data.get("purchase_cost") || null,
-          sale_price: data.get("sale_price") || null,
-          funpay_subcategory_id: categoryPicker.value,
-          is_active: true,
-        };
-
-        try {
-          const url =
-            editingProductId === null
-              ? "/api/products"
-              : `/api/products/${editingProductId}`;
-
-          const method = editingProductId === null ? "POST" : "PUT";
-
-          const response = await fetch(url, {
-            method,
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(payload),
-          });
-
-          const result = await response.json();
-
-          if (!response.ok) {
-            const detail = result.detail;
-            const message =
-              typeof detail === "string"
-                ? detail
-                : "Перевір введені дані та спробуй ще раз.";
-
-            throw new Error(message);
-          }
-
-          const wasEditing = editingProductId !== null;
-
-          form.reset();
-          form.elements.currency.value = "USD";
-          categoryPicker.clear();
-
-          editingProductId = null;
-          submitButton.textContent = "Зберегти товар";
-          cancelEditButton.hidden = true;
-
-          notice.textContent = wasEditing
-            ? "Товар успішно оновлено."
-            : "Товар успішно збережено.";
-
-          await loadProducts();
-        } catch (error) {
-          notice.textContent = error.message;
-        }
-      });
-
-      cancelEditButton.addEventListener("click", () => {
-        editingProductId = null;
-
-        form.reset();
-        form.elements.currency.value = "USD";
-        categoryPicker.clear();
-
-        submitButton.textContent = "Зберегти товар";
-        cancelEditButton.hidden = true;
-
-        notice.textContent = "Редагування скасовано.";
-      });
-
-      loadProducts().catch((error) => {
-        notice.textContent = error.message;
-        list.replaceChildren();
-
-        const row = document.createElement("tr");
-        const errorCell = cell("Не вдалося завантажити товари.");
-        errorCell.colSpan = 11;
-        row.append(errorCell);
-        list.append(row);
-      });
-      loadCommission();
-      statusFilter.addEventListener("change", () => {
-        loadProducts().catch((error) => {
-          notice.textContent = error.message;
-        });
-      });
-    </script>
-  </body>
-</html>
+      resetForm();
+      setMessage(message, wasEditing ? "Товар оновлено." : "Товар збережено.", "success");
+      await loadProducts();
+    } catch (error) {
+      setMessage(message, error.message, "error");
+    } finally {
+      saveButton.disabled = false;
+    }
+  });
+
+  cancelButton.addEventListener("click", () => {
+    resetForm();
+    setMessage(message, "Редагування скасовано.");
+  });
+
+  statusFilter.addEventListener("change", () => {
+    loadProducts().catch((error) => setMessage(message, error.message, "error"));
+  });
+
+  loadProducts().catch((error) => {
+    setMessage(message, error.message, "error");
+    showRowMessage("Не вдалося завантажити товари.");
+  });
+</script>
+{% endblock %}

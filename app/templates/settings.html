@@ -1,201 +1,207 @@
-<!DOCTYPE html>
-<html lang="uk">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{{ title }}</title>
-    <link rel="stylesheet" href="/static/style.css">
-</head>
-<body>
-    <aside class="sidebar">
-        <h2>FunPay AutoBot</h2>
-        <nav>
-            <a href="/">Головна</a>
-            <a href="/products">Товари</a>
-            <a href="/drafts">Чернетки</a>
-            <a href="/publications">Публікації</a>
-            <a class="active" href="/settings">Налаштування</a>
-        </nav>
-        <div class="sidebar-footer">FunPay AutoBot · 0.1.0</div>
-    </aside>
+{% extends "base.html" %}
 
-    <main class="content">
-        <header class="topbar">
-            <div>
-                <p class="eyebrow">КОНФІГУРАЦІЯ</p>
-                <h1>Налаштування</h1>
-            </div>
-        </header>
+{% block title %}Налаштування{% endblock %}
+{% block eyebrow %}Конфігурація{% endblock %}
 
-        <section class="settings-panel">
-            <p class="eyebrow">ІНТЕГРАЦІЯ</p>
-            <h2>Підключення до FunPay</h2>
-            <p class="settings-muted">
-                Перевір авторизацію акаунта за ключем, налаштованим у файлі .env.
-                Ключ не відображається в інтерфейсі.
-            </p>
+{% block content %}
+<section class="panel panel-narrow">
+  <p class="eyebrow">Інтеграція</p>
+  <h2>Підключення до FunPay</h2>
+  <p class="muted">
+    Перевір авторизацію акаунта за ключем із файлу .env. Ключ не
+    відображається в інтерфейсі.
+  </p>
 
-            <div class="settings-row">
-                <span>Стан підключення</span>
-                <span id="funpay-badge" class="settings-badge">Не перевірено</span>
-            </div>
+  <div class="kv-row">
+    <span>Стан підключення</span>
+    <span id="funpay-badge" class="badge">Не перевірено</span>
+  </div>
+  <div id="funpay-details" hidden>
+    <div class="kv-row">
+      <span>ID акаунта</span>
+      <strong id="funpay-user-id">—</strong>
+    </div>
+    <div class="kv-row">
+      <span>Мова</span>
+      <strong id="funpay-locale">—</strong>
+    </div>
+  </div>
 
-            <div id="funpay-message" class="settings-message" role="status">
-                Натисни кнопку, щоб перевірити підключення.
-            </div>
+  <p id="funpay-message" class="message" role="status">
+    Натисни кнопку, щоб перевірити підключення.
+  </p>
+  <button id="check-funpay" type="button">Перевірити з'єднання</button>
+</section>
 
-            <div id="funpay-details" class="settings-details" hidden>
-                <div class="settings-row">
-                    <span>ID акаунта</span>
-                    <strong id="funpay-user-id">—</strong>
-                </div>
-                <div class="settings-row">
-                    <span>Мова</span>
-                    <strong id="funpay-locale">—</strong>
-                </div>
-            </div>
+<section class="panel panel-narrow">
+  <p class="eyebrow">Розрахунки</p>
+  <h2>Комісія платформи</h2>
+  <p class="muted">Використовується для розрахунку прибутку товарів.</p>
 
-            <button id="check-funpay" class="settings-button" type="button">
-                Перевірити з'єднання
-            </button>
-        </section>
+  <form id="commission-form" class="form-grid">
+    <div class="field">
+      <label for="commission-percent">Комісія, %</label>
+      <input
+        id="commission-percent"
+        type="number"
+        min="0"
+        max="100"
+        step="0.01"
+        required
+      />
+    </div>
+    <div class="actions">
+      <button type="submit">Зберегти комісію</button>
+    </div>
+  </form>
+  <p id="commission-message" class="message" role="status"></p>
+</section>
 
-        <section class="settings-panel settings-panel-spaced">
-            <p class="eyebrow">КАТАЛОГ</p>
-            <h2>Категорії FunPay</h2>
-            <p class="settings-muted">
-                Ігри та їхні категорії завантажуються з головної сторінки FunPay.
-                Категорії, що зникли з FunPay, позначаються недоступними, а не видаляються.
-            </p>
+<section class="panel panel-narrow">
+  <p class="eyebrow">Каталог</p>
+  <h2>Категорії FunPay</h2>
+  <p class="muted">
+    Ігри та їхні категорії завантажуються з головної сторінки FunPay.
+    Категорії, що зникли з FunPay, позначаються недоступними, а не видаляються.
+  </p>
 
-            <div class="settings-row">
-                <span>Ігор</span>
-                <strong id="catalog-games">—</strong>
-            </div>
-            <div class="settings-row">
-                <span>Підкатегорій</span>
-                <strong id="catalog-subcategories">—</strong>
-            </div>
-            <div class="settings-row">
-                <span>Остання синхронізація</span>
-                <strong id="catalog-synced-at">—</strong>
-            </div>
+  <div class="kv-row">
+    <span>Ігор</span>
+    <strong id="catalog-games">—</strong>
+  </div>
+  <div class="kv-row">
+    <span>Підкатегорій</span>
+    <strong id="catalog-subcategories">—</strong>
+  </div>
+  <div class="kv-row">
+    <span>Остання синхронізація</span>
+    <strong id="catalog-synced-at">—</strong>
+  </div>
 
-            <div id="catalog-message" class="settings-message" role="status"></div>
+  <p id="catalog-message" class="message" role="status"></p>
+  <button id="sync-catalog" type="button">Синхронізувати каталог</button>
+</section>
+{% endblock %}
 
-            <button id="sync-catalog" class="settings-button" type="button">
-                Синхронізувати каталог
-            </button>
-        </section>
-    </main>
+{% block scripts %}
+<script>
+  const checkButton = document.getElementById("check-funpay");
+  const badge = document.getElementById("funpay-badge");
+  const funpayMessage = document.getElementById("funpay-message");
+  const details = document.getElementById("funpay-details");
 
-    <script>
-        const button = document.getElementById("check-funpay");
-        const badge = document.getElementById("funpay-badge");
-        const message = document.getElementById("funpay-message");
-        const details = document.getElementById("funpay-details");
-        const userId = document.getElementById("funpay-user-id");
-        const locale = document.getElementById("funpay-locale");
+  function setBadge(text, kind = "") {
+    badge.textContent = text;
+    badge.className = kind ? `badge badge-${kind}` : "badge";
+  }
 
-        button.addEventListener("click", async () => {
-            button.disabled = true;
-            button.textContent = "Перевірка...";
-            badge.textContent = "Перевіряємо";
-            badge.className = "settings-badge";
-            message.className = "settings-message";
-            message.textContent = "Звертаємося до FunPay...";
-            details.hidden = true;
+  checkButton.addEventListener("click", async () => {
+    checkButton.disabled = true;
+    setBadge("Перевіряємо");
+    setMessage(funpayMessage, "Звертаємося до FunPay...");
+    details.hidden = true;
 
-            try {
-                const response = await fetch("/api/settings/funpay/status");
-                const data = await response.json();
+    try {
+      const data = await requestJson("/api/settings/funpay/status");
 
-                if (!response.ok) {
-                    throw new Error("Сервер повернув помилку.");
-                }
+      if (data.authenticated) {
+        setBadge("Підключено", "success");
+        setMessage(funpayMessage, data.message, "success");
+        document.getElementById("funpay-user-id").textContent = data.user_id ?? "—";
+        document.getElementById("funpay-locale").textContent = data.locale ?? "—";
+        details.hidden = false;
+      } else {
+        setBadge(data.configured ? "Помилка авторизації" : "Не налаштовано", "danger");
+        setMessage(funpayMessage, data.message, "error");
+      }
+    } catch {
+      setBadge("Помилка", "danger");
+      setMessage(
+        funpayMessage,
+        "Не вдалося перевірити з'єднання. Переконайся, що застосунок запущений.",
+        "error",
+      );
+    } finally {
+      checkButton.disabled = false;
+    }
+  });
 
-                message.textContent = data.message;
+  const syncButton = document.getElementById("sync-catalog");
+  const catalogMessage = document.getElementById("catalog-message");
 
-                if (data.authenticated) {
-                    badge.textContent = "Підключено";
-                    badge.className = "settings-badge settings-badge-success";
-                    message.className = "settings-message settings-success";
-                    userId.textContent = data.user_id ?? "—";
-                    locale.textContent = data.locale ?? "—";
-                    details.hidden = false;
-                } else {
-                    badge.textContent = data.configured
-                        ? "Помилка авторизації"
-                        : "Не налаштовано";
-                    badge.className = "settings-badge settings-badge-error";
-                    message.className = "settings-message settings-error";
-                }
-            } catch {
-                badge.textContent = "Помилка";
-                badge.className = "settings-badge settings-badge-error";
-                message.className = "settings-message settings-error";
-                message.textContent =
-                    "Не вдалося перевірити з'єднання. Переконайся, що застосунок запущений.";
-            } finally {
-                button.disabled = false;
-                button.textContent = "Перевірити з'єднання";
-            }
-        });
+  async function loadCatalogStats() {
+    try {
+      const stats = await requestJson("/api/categories/stats");
 
-        const syncButton = document.getElementById("sync-catalog");
-        const catalogMessage = document.getElementById("catalog-message");
+      document.getElementById("catalog-games").textContent = stats.games;
+      document.getElementById("catalog-subcategories").textContent =
+        stats.inactive_subcategories
+          ? `${stats.subcategories} (ще ${stats.inactive_subcategories} недоступні)`
+          : stats.subcategories;
+      document.getElementById("catalog-synced-at").textContent = stats.synced_at
+        ? formatDate(stats.synced_at)
+        : "ще не виконувалась";
+    } catch {
+      setMessage(catalogMessage, "Не вдалося завантажити стан каталогу.", "error");
+    }
+  }
 
-        async function loadCatalogStats() {
-            try {
-                const response = await fetch("/api/categories/stats");
-                if (!response.ok) throw new Error();
-                const stats = await response.json();
+  syncButton.addEventListener("click", async () => {
+    syncButton.disabled = true;
+    setMessage(catalogMessage, "Завантажуємо каталог із FunPay...");
 
-                document.getElementById("catalog-games").textContent = stats.games;
-                document.getElementById("catalog-subcategories").textContent =
-                    stats.inactive_subcategories
-                        ? `${stats.subcategories} (ще ${stats.inactive_subcategories} недоступні)`
-                        : stats.subcategories;
-                document.getElementById("catalog-synced-at").textContent =
-                    stats.synced_at
-                        ? new Date(stats.synced_at).toLocaleString("uk-UA")
-                        : "ще не виконувалась";
-            } catch {
-                catalogMessage.className = "settings-message settings-error";
-                catalogMessage.textContent = "Не вдалося завантажити стан каталогу.";
-            }
-        }
+    try {
+      const data = await requestJson("/api/categories/sync", { method: "POST" });
+      setMessage(
+        catalogMessage,
+        `Готово: ${data.games} ігор, ${data.subcategories} підкатегорій. ` +
+          `Нових записів: ${data.created}, оновлено: ${data.updated}, ` +
+          `стали недоступними: ${data.deactivated}.`,
+        "success",
+      );
+      await loadCatalogStats();
+    } catch (error) {
+      setMessage(catalogMessage, error.message, "error");
+    } finally {
+      syncButton.disabled = false;
+    }
+  });
 
-        syncButton.addEventListener("click", async () => {
-            syncButton.disabled = true;
-            syncButton.textContent = "Синхронізація...";
-            catalogMessage.className = "settings-message";
-            catalogMessage.textContent = "Завантажуємо каталог із FunPay...";
+  const commissionForm = document.getElementById("commission-form");
+  const commissionInput = document.getElementById("commission-percent");
+  const commissionMessage = document.getElementById("commission-message");
 
-            try {
-                const response = await fetch("/api/categories/sync", { method: "POST" });
-                const data = await response.json();
+  async function loadCommission() {
+    try {
+      const data = await requestJson("/api/settings/commission");
+      commissionInput.value = data.commission_percent;
+    } catch (error) {
+      setMessage(commissionMessage, error.message, "error");
+    }
+  }
 
-                if (!response.ok) {
-                    throw new Error(data.detail || "Синхронізація не вдалася.");
-                }
+  commissionForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const value = Number(commissionInput.value);
 
-                catalogMessage.className = "settings-message settings-success";
-                catalogMessage.textContent =
-                    `Готово: ${data.games} ігор, ${data.subcategories} підкатегорій. ` +
-                    `Нових записів: ${data.created}, оновлено: ${data.updated}, ` +
-                    `стали недоступними: ${data.deactivated}.`;
-                await loadCatalogStats();
-            } catch (error) {
-                catalogMessage.className = "settings-message settings-error";
-                catalogMessage.textContent = error.message;
-            } finally {
-                syncButton.disabled = false;
-                syncButton.textContent = "Синхронізувати каталог";
-            }
-        });
+    if (commissionInput.value.trim() === "" || !(value >= 0 && value <= 100)) {
+      setMessage(commissionMessage, "Вкажи комісію від 0 до 100%.", "error");
+      return;
+    }
 
-        loadCatalogStats();
-    </script>
-</body>
-</html>
+    try {
+      const data = await requestJson("/api/settings/commission", {
+        method: "PUT",
+        body: { commission_percent: value },
+      });
+      commissionInput.value = data.commission_percent;
+      setMessage(commissionMessage, "Комісію збережено.", "success");
+    } catch (error) {
+      setMessage(commissionMessage, error.message, "error");
+    }
+  });
+
+  loadCommission();
+  loadCatalogStats();
+</script>
+{% endblock %}
