@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     PUBLICATION_WORKER_ENABLED: bool = False
     PUBLICATION_WORKER_INTERVAL_SECONDS: int = 10
     PUBLICATION_WORKER_BATCH_SIZE: int = 10
+    PUBLICATION_MAX_ATTEMPTS: int = 3
+    PUBLICATION_RETRY_DELAY_SECONDS: int = 60
+    PUBLICATION_DELAY_BETWEEN_SECONDS: float = 5
 
     model_config = SettingsConfigDict(
         env_file=".env",

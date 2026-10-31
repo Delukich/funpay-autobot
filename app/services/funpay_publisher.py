@@ -1,0 +1,167 @@
+"""Publishing drafts as FunPay offers ("lots").
+
+Flow (verified against FunPay, see app/integrations/funpay/offers.py):
+
+1. Look for an own offer with the same title in the subcategory. If one
+   exists, link it instead of creating a duplicate. This also makes a
+   retry safe after a timeout during saving.
+2. Load a fresh offer form (CSRF token), fill it and submit it.
+3. FunPay does not return the new offer ID, so read the own offers again
+   and take the new one with the draft's title. Only then the
+   publication counts as successful.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+import httpx
+
+from app.integrations.funpay.client import FunPayClient
+from app.integrations.funpay.offers import FunPayPageError, OfferForm, OwnOffer
+
+
+class PublishError(Exception):
+    retryable = False
+
+    def __init__(self, message: str):
+        self.message = message
+        super().__init__(message)
+
+
+class PermanentPublishError(PublishError):
+    """Retrying will not help: invalid data, access denied, unknown state."""
+
+
+class TransientPublishError(PublishError):
+    """Network or server problem; the task may be retried."""
+
+    retryable = True
+
+
+@dataclass(frozen=True)
+class PublishRequest:
+    node_id: int
+    title: str
+    description: str
+    price: Decimal
+    title_en: str | None = None
+    description_en: str | None = None
+    amount: int | None = None
+    extra_fields: dict[str, str] = field(default_factory=dict)
+    make_active: bool = True
+
+
+@dataclass(frozen=True)
+class PublishResult:
+    offer_id: int
+    url: str
+    reused: bool = False
+
+
+Publisher = Callable[[PublishRequest], PublishResult]
+
+
+def _normalize(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _find_offers(offers: list[OwnOffer], request: PublishRequest) -> list[OwnOffer]:
+    titles = {_normalize(request.title)}
+    if request.title_en:
+        titles.add(_normalize(request.title_en))
+    return [offer for offer in offers if _normalize(offer.summary) in titles]
+
+
+def build_offer_values(form: OfferForm, request: PublishRequest) -> dict[str, str | bool]:
+    unknown = set(request.extra_fields) - {item.name for item in form.extra_fields}
+    if unknown:
+        raise PermanentPublishError(
+            "У формі FunPay для цієї категорії немає полів: "
+            + ", ".join(sorted(unknown))
+            + ". Онови додаткові поля чернетки."
+        )
+
+    values: dict[str, str | bool] = {
+        "fields[summary][ru]": request.title,
+        "fields[summary][en]": request.title_en or request.title,
+        "fields[desc][ru]": request.description,
+        "fields[desc][en]": request.description_en or request.description,
+        "price": format(request.price, "f"),
+        "amount": str(request.amount or 1),
+        "active": request.make_active,
+        "auto_delivery": False,
+    }
+    values.update(request.extra_fields)
+    return values
+
+
+def _describe_errors(form: OfferForm, errors: list[tuple[str, str]]) -> str:
+    parts = []
+    for name, message in errors:
+        item = form.get(name)
+        label = item.label if item is not None and item.label else name
+        parts.append(f"{label}: {message}")
+    return "; ".join(parts)
+
+
+def publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResult:
+    try:
+        return _publish_offer(client, request)
+    except FunPayPageError as exc:
+        raise PermanentPublishError(str(exc)) from exc
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        message = f"FunPay відповів HTTP {status_code}."
+        if status_code >= 500 or status_code == 429:
+            raise TransientPublishError(message) from exc
+        raise PermanentPublishError(message) from exc
+    except httpx.TransportError as exc:
+        raise TransientPublishError(
+            f"Немає зв'язку з FunPay: {type(exc).__name__}."
+        ) from exc
+
+
+def _publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResult:
+    existing = _find_offers(client.get_own_offers(request.node_id), request)
+    if existing:
+        offer = max(existing, key=lambda item: item.offer_id)
+        return PublishResult(
+            offer_id=offer.offer_id,
+            url=client.offer_edit_url(request.node_id, offer.offer_id),
+            reused=True,
+        )
+
+    form = client.get_offer_form(request.node_id)
+    result = client.save_offer(
+        form,
+        build_offer_values(form, request),
+        node_id=request.node_id,
+    )
+
+    if not result.done:
+        details = _describe_errors(form, result.errors)
+        message = result.error or "FunPay не зберіг лот."
+        raise PermanentPublishError(f"{message} {details}".strip())
+
+    created = _find_offers(client.get_own_offers(request.node_id), request)
+    if not created:
+        # Retrying could create a duplicate, so a human has to check.
+        raise PermanentPublishError(
+            "FunPay підтвердив збереження, але лот не знайдено серед твоїх лотів. "
+            "Перевір категорію на FunPay вручну."
+        )
+
+    offer = max(created, key=lambda item: item.offer_id)
+    return PublishResult(
+        offer_id=offer.offer_id,
+        url=client.offer_edit_url(request.node_id, offer.offer_id),
+    )
+
+
+def make_funpay_publisher(golden_key: str) -> Publisher:
+    def publish(request: PublishRequest) -> PublishResult:
+        with FunPayClient(golden_key) as client:
+            return publish_offer(client, request)
+
+    return publish

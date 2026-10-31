@@ -1,4 +1,4 @@
-﻿from collections.abc import Generator
+from collections.abc import Generator
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -14,6 +14,7 @@ from app.services.publications import (
     create_publication,
     get_publication,
     list_publications,
+    retry_publication,
 )
 
 router = APIRouter(
@@ -42,6 +43,7 @@ PublicationStatus = Literal[
 class PublicationCreate(BaseModel):
     draft_id: int = Field(gt=0)
     scheduled_at: datetime | None = None
+    make_active: bool = True
 
     @field_validator("scheduled_at")
     @classmethod
@@ -69,8 +71,12 @@ class PublicationRead(BaseModel):
     id: int
     draft_id: int
     status: PublicationStatus
+    make_active: bool
     scheduled_at: datetime | None
     published_at: datetime | None
+    attempts: int
+    next_attempt_at: datetime | None
+    funpay_offer_id: int | None
     external_url: str | None
     error_message: str | None
     created_at: datetime
@@ -117,6 +123,7 @@ def post_publication(
             db,
             draft_id=data.draft_id,
             scheduled_at=data.scheduled_at,
+            make_active=data.make_active,
         )
     except PublicationServiceError as error:
         handle_service_error(error)
@@ -146,6 +153,23 @@ def cancel_publication_by_id(
 ):
     try:
         return cancel_publication(db, publication_id)
+    except PublicationServiceError as error:
+        handle_service_error(error)
+    except SQLAlchemyError:
+        db.rollback()
+        handle_database_error()
+
+
+@router.post(
+    "/{publication_id}/retry",
+    response_model=PublicationRead,
+)
+def retry_publication_by_id(
+    publication_id: int,
+    db: Session = Depends(get_db),
+):
+    try:
+        return retry_publication(db, publication_id)
     except PublicationServiceError as error:
         handle_service_error(error)
     except SQLAlchemyError:

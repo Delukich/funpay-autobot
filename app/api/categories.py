@@ -12,7 +12,9 @@ from app.api.schemas import (
 )
 from app.core.config import settings
 from app.db.session import SessionLocal
+from app.db.models.category import CATEGORY_KIND_LOTS
 from app.integrations.funpay.client import FunPayClient
+from app.integrations.funpay.offers import FunPayPageError
 from app.services.funpay_categories import (
     CategorySyncError,
     get_subcategory_with_game,
@@ -32,6 +34,18 @@ def get_db() -> Generator[Session, None, None]:
         yield db
     finally:
         db.close()
+
+
+class OfferFormFieldResponse(BaseModel):
+    name: str
+    kind: str
+    label: str | None
+    options: list[tuple[str, str]]
+
+
+class OfferFormResponse(BaseModel):
+    currency: str | None
+    fields: list[OfferFormFieldResponse]
 
 
 class CategorySyncResponse(BaseModel):
@@ -79,6 +93,50 @@ def get_category(category_id: int, db: Session = Depends(get_db)):
         )
 
     return serialize_subcategory(item)
+
+
+@router.get("/{category_id}/offer-form", response_model=OfferFormResponse)
+def get_category_offer_form(category_id: int, db: Session = Depends(get_db)):
+    """Category-specific FunPay offer fields, loaded live from FunPay."""
+
+    item = get_subcategory_with_game(db, category_id)
+
+    if item is None:
+        raise HTTPException(status_code=404, detail="Підкатегорію не знайдено.")
+
+    if item.subcategory.kind != CATEGORY_KIND_LOTS:
+        raise HTTPException(
+            status_code=422,
+            detail="Форма лота доступна лише для категорій лотів, не для валюти.",
+        )
+
+    if not settings.FUNPAY_GOLDEN_KEY:
+        raise HTTPException(status_code=503, detail="Ключ FunPay не налаштовано в .env.")
+
+    try:
+        with FunPayClient(settings.FUNPAY_GOLDEN_KEY) as client:
+            form = client.get_offer_form(item.subcategory.funpay_id)
+    except FunPayPageError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+    except Exception as exc:
+        logger.exception("Failed to load FunPay offer form")
+        raise HTTPException(
+            status_code=502,
+            detail="Не вдалося завантажити форму лота з FunPay.",
+        ) from exc
+
+    return OfferFormResponse(
+        currency=form.currency,
+        fields=[
+            OfferFormFieldResponse(
+                name=field.name,
+                kind=field.kind,
+                label=field.label,
+                options=[option for option in field.options if option[0]],
+            )
+            for field in form.extra_fields
+        ],
+    )
 
 
 @router.post("/sync", response_model=CategorySyncResponse)

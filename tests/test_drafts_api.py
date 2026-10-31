@@ -1,55 +1,7 @@
 from decimal import Decimal
 
-import pytest
-
 from app.db.models import FunPayCategory, Publication
-
-
-@pytest.fixture
-def catalog(api_session_factory):
-    """One game with an active and an inactive subcategory."""
-
-    with api_session_factory() as db:
-        game = FunPayCategory(kind="game", funpay_id=754, name="Abyss of Dungeons")
-        db.add(game)
-        db.flush()
-
-        active = FunPayCategory(
-            kind="lots", funpay_id=3486, name="Аккаунты", parent_id=game.id
-        )
-        inactive = FunPayCategory(
-            kind="lots",
-            funpay_id=3490,
-            name="Прочее",
-            parent_id=game.id,
-            is_active=False,
-        )
-        db.add_all([active, inactive])
-        db.commit()
-
-        return {"game": game.id, "active": active.id, "inactive": inactive.id}
-
-
-@pytest.fixture
-def product(client, catalog):
-    response = client.post(
-        "/api/products",
-        json={
-            "name": "Акаунт рівня 60",
-            "description": "Повний доступ до пошти",
-            "purchase_cost": "5.00",
-            "sale_price": "12.50",
-            "funpay_subcategory_id": catalog["active"],
-        },
-    )
-    assert response.status_code == 201
-    return response.json()
-
-
-def create_draft(client, product, **fields):
-    response = client.post("/api/drafts", json={"product_id": product["id"], **fields})
-    assert response.status_code == 201, response.text
-    return response.json()
+from tests.conftest import create_draft
 
 
 def test_product_rejects_game_or_inactive_category(client, catalog):

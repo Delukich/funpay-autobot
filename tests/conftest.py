@@ -5,6 +5,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api import categories, drafts, products, publications, settings
+from app.db.models import FunPayCategory
 from app.db.session import Base
 from app.main import app
 
@@ -42,3 +43,50 @@ def client(api_session_factory):
     yield TestClient(app)
 
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def catalog(api_session_factory):
+    """One game with an active and an inactive subcategory."""
+
+    with api_session_factory() as db:
+        game = FunPayCategory(kind="game", funpay_id=754, name="Abyss of Dungeons")
+        db.add(game)
+        db.flush()
+
+        active = FunPayCategory(
+            kind="lots", funpay_id=3486, name="Аккаунты", parent_id=game.id
+        )
+        inactive = FunPayCategory(
+            kind="lots",
+            funpay_id=3490,
+            name="Прочее",
+            parent_id=game.id,
+            is_active=False,
+        )
+        db.add_all([active, inactive])
+        db.commit()
+
+        return {"game": game.id, "active": active.id, "inactive": inactive.id}
+
+
+@pytest.fixture
+def product(client, catalog):
+    response = client.post(
+        "/api/products",
+        json={
+            "name": "Акаунт рівня 60",
+            "description": "Повний доступ до пошти",
+            "purchase_cost": "5.00",
+            "sale_price": "12.50",
+            "funpay_subcategory_id": catalog["active"],
+        },
+    )
+    assert response.status_code == 201
+    return response.json()
+
+
+def create_draft(client, product, **fields):
+    response = client.post("/api/drafts", json={"product_id": product["id"], **fields})
+    assert response.status_code == 201, response.text
+    return response.json()

@@ -1,21 +1,99 @@
 
+import logging
+import time
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.db.models import ListingDraft, Publication
+from app.db.models import FunPayCategory, ListingDraft, Publication
+from app.db.models.category import CATEGORY_KIND_LOTS
 from app.db.session import SessionLocal
+from app.services.drafts import get_readiness_errors
+from app.services.funpay_publisher import (
+    PermanentPublishError,
+    PublishError,
+    Publisher,
+    PublishRequest,
+)
+
+logger = logging.getLogger(__name__)
+
+INTERRUPTED_MESSAGE = (
+    "Виконання перервано перезапуском застосунку. Лот міг бути створений: "
+    "перевір FunPay і повтори завдання — повтор не створить дубль."
+)
 
 
-Publisher = Callable[[ListingDraft], str | None]
+def build_publish_request(
+    db: Session,
+    draft: ListingDraft,
+    publication: Publication,
+) -> PublishRequest:
+    """Publication data from a draft; the draft is re-validated first."""
+
+    if draft.status != "ready":
+        raise PermanentPublishError(
+            "Чернетка більше не має статусу «Готова»."
+        )
+
+    errors = get_readiness_errors(db, draft)
+    if errors:
+        raise PermanentPublishError(" ".join(errors))
+
+    category = db.get(FunPayCategory, draft.funpay_subcategory_id)
+    if category.kind != CATEGORY_KIND_LOTS:
+        raise PermanentPublishError(
+            "Автоматична публікація підтримує лише категорії лотів (lots), "
+            "а не валюту (chips)."
+        )
+
+    return PublishRequest(
+        node_id=category.funpay_id,
+        title=draft.title,
+        title_en=draft.title_en,
+        description=draft.description,
+        description_en=draft.description_en,
+        price=Decimal(draft.price),
+        amount=draft.amount,
+        extra_fields={
+            str(name): str(value)
+            for name, value in (draft.extra_fields or {}).items()
+            if value not in (None, "")
+        },
+        make_active=publication.make_active,
+    )
+
+
+def recover_interrupted_publications(
+    session_factory: Callable[[], Session] = SessionLocal,
+) -> int:
+    """Fail tasks left in "processing" by a crash or restart.
+
+    They are not retried automatically: the offer may already exist.
+    """
+
+    with session_factory() as db:
+        publications = list(
+            db.scalars(select(Publication).where(Publication.status == "processing"))
+        )
+        for publication in publications:
+            publication.status = "failed"
+            publication.error_message = INTERRUPTED_MESSAGE
+        db.commit()
+        return len(publications)
 
 
 def process_due_publications(
     publisher: Publisher | None = None,
     limit: int = 10,
     session_factory: Callable[[], Session] = SessionLocal,
+    max_attempts: int = 3,
+    retry_delay_seconds: int = 60,
+    delay_between_seconds: float = 0,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """
     Обробляє готові до запуску завдання.
@@ -30,6 +108,9 @@ def process_due_publications(
     if limit < 1:
         raise ValueError("limit повинен бути більшим за 0.")
 
+    if max_attempts < 1:
+        raise ValueError("max_attempts повинен бути більшим за 0.")
+
     db = session_factory()
     try:
         now = datetime.now(timezone.utc)
@@ -41,6 +122,10 @@ def process_due_publications(
                 or_(
                     Publication.scheduled_at.is_(None),
                     Publication.scheduled_at <= now,
+                ),
+                or_(
+                    Publication.next_attempt_at.is_(None),
+                    Publication.next_attempt_at <= now,
                 ),
             )
             .order_by(Publication.id.asc())
@@ -58,51 +143,113 @@ def process_due_publications(
         # Позначаємо завдання як зайняті до початку зовнішньої операції.
         for publication in publications:
             publication.status = "processing"
-            publication.error_message = None
+            publication.attempts += 1
+            publication.next_attempt_at = None
 
         db.commit()
 
-        processed = 0
+        for index, publication_id in enumerate(publication_ids):
+            if index and delay_between_seconds:
+                # Не навантажуємо FunPay серією запитів.
+                sleep(delay_between_seconds)
 
-        for publication_id in publication_ids:
-            try:
-                publication = db.get(Publication, publication_id)
+            _process_one(
+                db,
+                publication_id,
+                publisher,
+                max_attempts,
+                retry_delay_seconds,
+            )
 
-                if publication is None:
-                    continue
-
-                draft = db.get(ListingDraft, publication.draft_id)
-                if draft is None:
-                    raise RuntimeError(
-                        "Чернетку для публікації не знайдено."
-                    )
-
-                external_url = publisher(draft)
-
-                publication.status = "published"
-                publication.published_at = datetime.now(timezone.utc)
-                publication.external_url = external_url
-                publication.error_message = None
-                db.commit()
-                processed += 1
-
-            except Exception as exc:
-                db.rollback()
-
-                publication = db.get(Publication, publication_id)
-                if publication is not None:
-                    publication.status = "failed"
-                    publication.error_message = (
-                        f"{type(exc).__name__}: {exc}"
-                    )[:4000]
-                    db.commit()
-
-                processed += 1
-
-        return processed
+        return len(publication_ids)
 
     except Exception:
         db.rollback()
         raise
     finally:
         db.close()
+
+
+def _process_one(
+    db: Session,
+    publication_id: int,
+    publisher: Publisher,
+    max_attempts: int,
+    retry_delay_seconds: int,
+) -> None:
+    publication = db.get(Publication, publication_id)
+    if publication is None:
+        return
+
+    try:
+        draft = db.get(ListingDraft, publication.draft_id)
+        if draft is None:
+            raise PermanentPublishError("Чернетку для публікації не знайдено.")
+
+        request = build_publish_request(db, draft, publication)
+        result = publisher(request)
+
+    except Exception as exc:
+        db.rollback()
+        publication = db.get(Publication, publication_id)
+        if publication is not None:
+            _record_failure(publication, exc, max_attempts, retry_delay_seconds)
+            db.commit()
+        return
+
+    publication.status = "published"
+    publication.published_at = datetime.now(timezone.utc)
+    publication.funpay_offer_id = result.offer_id
+    publication.external_url = result.url
+    publication.error_message = (
+        "Лот із такою назвою вже був на FunPay — прив'язано його, "
+        "новий не створювався."
+        if result.reused
+        else None
+    )
+    draft.status = "published"
+    db.commit()
+
+    logger.info(
+        "Publication %s: draft %s -> FunPay offer %s%s",
+        publication.id,
+        draft.id,
+        result.offer_id,
+        " (existing)" if result.reused else "",
+    )
+
+
+def _record_failure(
+    publication: Publication,
+    exc: Exception,
+    max_attempts: int,
+    retry_delay_seconds: int,
+) -> None:
+    if isinstance(exc, PublishError):
+        message = exc.message
+    else:
+        # Unknown errors are not retried: the offer state is unclear.
+        logger.exception("Unexpected error in publication %s", publication.id)
+        message = f"{type(exc).__name__}: {exc}"
+
+    retry = (
+        isinstance(exc, PublishError)
+        and exc.retryable
+        and publication.attempts < max_attempts
+    )
+
+    if retry:
+        delay = retry_delay_seconds * 2 ** (publication.attempts - 1)
+        publication.status = "pending"
+        publication.next_attempt_at = datetime.now(timezone.utc) + timedelta(
+            seconds=delay
+        )
+        message = (
+            f"{message} Спроба {publication.attempts} з {max_attempts}, "
+            f"наступна через {delay} с."
+        )
+    else:
+        publication.status = "failed"
+
+    publication.error_message = message[:4000]
+    logger.warning("Publication %s: %s", publication.id, message)

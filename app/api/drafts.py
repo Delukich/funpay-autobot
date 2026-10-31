@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import SubcategoryResponse, serialize_subcategory
 from app.db.models import ListingDraft, Product, Publication
+from app.db.models.publication import PUBLICATION_ACTIVE_STATUSES
 from app.db.session import SessionLocal
 from app.services.drafts import (
     TITLE_MAX_LENGTH,
@@ -45,7 +46,45 @@ def strip_required_text(value):
     return value
 
 
-class DraftCreate(BaseModel):
+def strip_optional_text(value):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Поле повинно містити текст.")
+    return value.strip() or None
+
+
+def clean_extra_fields(value):
+    if value is None:
+        return None
+    cleaned = {
+        str(name): str(item).strip()
+        for name, item in value.items()
+        if item is not None and str(item).strip()
+    }
+    return cleaned or None
+
+
+class DraftOfferFields(BaseModel):
+    """FunPay offer fields shared by create and update."""
+
+    title_en: str | None = Field(default=None, max_length=TITLE_MAX_LENGTH)
+    description_en: str | None = None
+    amount: int | None = Field(default=None, ge=1, le=1_000_000)
+    extra_fields: dict[str, str | int | None] | None = None
+
+    @field_validator("title_en", "description_en", mode="before")
+    @classmethod
+    def strip_en_text(cls, value):
+        return strip_optional_text(value)
+
+    @field_validator("extra_fields")
+    @classmethod
+    def strip_extra_fields(cls, value):
+        return clean_extra_fields(value)
+
+
+class DraftCreate(DraftOfferFields):
     """Omitted fields are taken from the product."""
 
     product_id: int = Field(gt=0)
@@ -60,7 +99,7 @@ class DraftCreate(BaseModel):
         return None if value is None else strip_required_text(value)
 
 
-class DraftUpdate(BaseModel):
+class DraftUpdate(DraftOfferFields):
     title: str = Field(min_length=1, max_length=TITLE_MAX_LENGTH)
     description: str = Field(min_length=1)
     price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
@@ -81,7 +120,11 @@ class DraftRead(BaseModel):
     product_id: int
     title: str
     description: str
+    title_en: str | None
+    description_en: str | None
     price: Decimal | None
+    amount: int | None
+    extra_fields: dict[str, str] | None
     funpay_subcategory_id: int | None
     category: SubcategoryResponse | None
     status: str
@@ -100,7 +143,11 @@ def serialize_draft(db: Session, draft: ListingDraft) -> DraftRead:
         product_id=draft.product_id,
         title=draft.title,
         description=draft.description,
+        title_en=draft.title_en,
+        description_en=draft.description_en,
         price=draft.price,
+        amount=draft.amount,
+        extra_fields=draft.extra_fields,
         funpay_subcategory_id=draft.funpay_subcategory_id,
         category=category,
         status=draft.status,
@@ -113,6 +160,22 @@ def validation_error(error: DraftValidationError) -> HTTPException:
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         detail=" ".join(error.errors),
     )
+
+
+def ensure_not_in_queue(db: Session, draft: ListingDraft) -> None:
+    queued = db.scalar(
+        select(Publication.id)
+        .where(
+            Publication.draft_id == draft.id,
+            Publication.status.in_(PUBLICATION_ACTIVE_STATUSES),
+        )
+        .limit(1)
+    )
+    if queued is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Чернетка стоїть у черзі публікації. Спершу скасуй завдання.",
+        )
 
 
 def get_draft_or_404(db: Session, draft_id: int) -> ListingDraft:
@@ -201,6 +264,8 @@ def update_draft(
             detail="Опубліковану чернетку не можна редагувати.",
         )
 
+    ensure_not_in_queue(db, draft)
+
     try:
         if data.funpay_subcategory_id != draft.funpay_subcategory_id:
             check_subcategory(db, data.funpay_subcategory_id)
@@ -209,6 +274,10 @@ def update_draft(
         draft.description = data.description
         draft.price = data.price
         draft.funpay_subcategory_id = data.funpay_subcategory_id
+        draft.title_en = data.title_en
+        draft.description_en = data.description_en
+        draft.amount = data.amount
+        draft.extra_fields = data.extra_fields
 
         # A ready draft must stay publishable after the edit.
         if draft.status == "ready":
@@ -233,6 +302,8 @@ def update_draft_status(
             status_code=status.HTTP_409_CONFLICT,
             detail="Статус опублікованої чернетки змінити не можна.",
         )
+
+    ensure_not_in_queue(db, draft)
 
     if data.status == "ready":
         try:

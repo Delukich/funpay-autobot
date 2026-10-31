@@ -2,6 +2,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import ListingDraft, Publication
+from app.db.models.publication import PUBLICATION_ACTIVE_STATUSES
 from app.services.drafts import get_readiness_errors
 
 
@@ -16,6 +17,7 @@ def create_publication(
     db: Session,
     draft_id: int,
     scheduled_at=None,
+    make_active: bool = True,
 ) -> Publication:
     draft = db.get(ListingDraft, draft_id)
 
@@ -33,14 +35,87 @@ def create_publication(
     if readiness_errors:
         raise PublicationServiceError(" ".join(readiness_errors), 422)
 
+    ensure_no_open_publication(db, draft.id)
+
     publication = Publication(
         draft_id=draft.id,
         status="pending",
         scheduled_at=scheduled_at,
+        make_active=make_active,
     )
 
     try:
         db.add(publication)
+        db.commit()
+        db.refresh(publication)
+        return publication
+    except Exception:
+        db.rollback()
+        raise
+
+
+def ensure_no_open_publication(
+    db: Session,
+    draft_id: int,
+    exclude_id: int | None = None,
+) -> None:
+    """One queued/running task per draft; a published draft is not re-queued."""
+
+    statement = select(Publication).where(
+        Publication.draft_id == draft_id,
+        Publication.status.in_((*PUBLICATION_ACTIVE_STATUSES, "published")),
+    )
+    if exclude_id is not None:
+        statement = statement.where(Publication.id != exclude_id)
+
+    existing = db.scalars(statement.limit(1)).first()
+    if existing is None:
+        return
+
+    if existing.status == "published":
+        raise PublicationServiceError(
+            f"Чернетку вже опубліковано (завдання #{existing.id}).",
+            409,
+        )
+    raise PublicationServiceError(
+        f"Для чернетки вже є завдання #{existing.id} у черзі.",
+        409,
+    )
+
+
+def retry_publication(
+    db: Session,
+    publication_id: int,
+) -> Publication:
+    """Queue a failed task again. Safe: the publisher links an existing offer."""
+
+    publication = get_publication(db, publication_id)
+
+    if publication.status != "failed":
+        raise PublicationServiceError(
+            "Повторити можна лише завдання зі статусом failed.",
+            409,
+        )
+
+    ensure_no_open_publication(db, publication.draft_id, exclude_id=publication.id)
+
+    draft = db.get(ListingDraft, publication.draft_id)
+    if draft is None or draft.status != "ready":
+        raise PublicationServiceError(
+            "Для повтору чернетка повинна мати статус ready.",
+            409,
+        )
+
+    readiness_errors = get_readiness_errors(db, draft)
+    if readiness_errors:
+        raise PublicationServiceError(" ".join(readiness_errors), 422)
+
+    publication.status = "pending"
+    publication.attempts = 0
+    publication.next_attempt_at = None
+    publication.error_message = None
+
+    try:
         db.commit()
         db.refresh(publication)
         return publication

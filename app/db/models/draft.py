@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Numeric, String, Text, func
+from sqlalchemy import JSON, DateTime, ForeignKey, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -19,6 +19,13 @@ class ListingDraft(Base):
 
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text)
+    # FunPay requires the short description in Russian and English;
+    # empty English texts fall back to the main ones.
+    title_en: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    description_en: Mapped[str | None] = mapped_column(Text, nullable=True)
+    amount: Mapped[int | None] = mapped_column(nullable=True)
+    # Category-specific FunPay form fields: {"server_id": "194", ...}.
+    extra_fields: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     price: Mapped[Decimal | None] = mapped_column(
         Numeric(12, 2), nullable=True
     )
