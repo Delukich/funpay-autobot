@@ -654,3 +654,7 @@ a.quick-link:hover {
     color: #aab5c7;
     font-size: 13px;
 }
+
+.settings-panel-spaced {
+    margin-top: 24px;
+}

@@ -1,4 +1,4 @@
-﻿from app.integrations.funpay.category_parser import parse_catalog
+from app.integrations.funpay.category_parser import parse_catalog
 
 
 # Markup copied from https://funpay.com/ (shortened to two blocks).

@@ -140,3 +140,14 @@ def test_draft_with_publication_cannot_be_deleted(client, product, api_session_f
 
     other = create_draft(client, product)
     assert client.delete(f"/api/drafts/{other['id']}").status_code == 204
+
+
+def test_catalog_stats(client, catalog):
+    stats = client.get("/api/categories/stats").json()
+
+    assert stats == {
+        "games": 1,
+        "subcategories": 1,
+        "inactive_subcategories": 1,
+        "synced_at": None,
+    }

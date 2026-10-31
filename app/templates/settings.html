@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="uk">
 <head>
     <meta charset="UTF-8">
@@ -59,6 +59,34 @@
                 Перевірити з'єднання
             </button>
         </section>
+
+        <section class="settings-panel settings-panel-spaced">
+            <p class="eyebrow">КАТАЛОГ</p>
+            <h2>Категорії FunPay</h2>
+            <p class="settings-muted">
+                Ігри та їхні категорії завантажуються з головної сторінки FunPay.
+                Категорії, що зникли з FunPay, позначаються недоступними, а не видаляються.
+            </p>
+
+            <div class="settings-row">
+                <span>Ігор</span>
+                <strong id="catalog-games">—</strong>
+            </div>
+            <div class="settings-row">
+                <span>Підкатегорій</span>
+                <strong id="catalog-subcategories">—</strong>
+            </div>
+            <div class="settings-row">
+                <span>Остання синхронізація</span>
+                <strong id="catalog-synced-at">—</strong>
+            </div>
+
+            <div id="catalog-message" class="settings-message" role="status"></div>
+
+            <button id="sync-catalog" class="settings-button" type="button">
+                Синхронізувати каталог
+            </button>
+        </section>
     </main>
 
     <script>
@@ -113,6 +141,61 @@
                 button.textContent = "Перевірити з'єднання";
             }
         });
+
+        const syncButton = document.getElementById("sync-catalog");
+        const catalogMessage = document.getElementById("catalog-message");
+
+        async function loadCatalogStats() {
+            try {
+                const response = await fetch("/api/categories/stats");
+                if (!response.ok) throw new Error();
+                const stats = await response.json();
+
+                document.getElementById("catalog-games").textContent = stats.games;
+                document.getElementById("catalog-subcategories").textContent =
+                    stats.inactive_subcategories
+                        ? `${stats.subcategories} (ще ${stats.inactive_subcategories} недоступні)`
+                        : stats.subcategories;
+                document.getElementById("catalog-synced-at").textContent =
+                    stats.synced_at
+                        ? new Date(stats.synced_at).toLocaleString("uk-UA")
+                        : "ще не виконувалась";
+            } catch {
+                catalogMessage.className = "settings-message settings-error";
+                catalogMessage.textContent = "Не вдалося завантажити стан каталогу.";
+            }
+        }
+
+        syncButton.addEventListener("click", async () => {
+            syncButton.disabled = true;
+            syncButton.textContent = "Синхронізація...";
+            catalogMessage.className = "settings-message";
+            catalogMessage.textContent = "Завантажуємо каталог із FunPay...";
+
+            try {
+                const response = await fetch("/api/categories/sync", { method: "POST" });
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.detail || "Синхронізація не вдалася.");
+                }
+
+                catalogMessage.className = "settings-message settings-success";
+                catalogMessage.textContent =
+                    `Готово: ${data.games} ігор, ${data.subcategories} підкатегорій. ` +
+                    `Нових записів: ${data.created}, оновлено: ${data.updated}, ` +
+                    `стали недоступними: ${data.deactivated}.`;
+                await loadCatalogStats();
+            } catch (error) {
+                catalogMessage.className = "settings-message settings-error";
+                catalogMessage.textContent = error.message;
+            } finally {
+                syncButton.disabled = false;
+                syncButton.textContent = "Синхронізувати каталог";
+            }
+        });
+
+        loadCatalogStats();
     </script>
 </body>
 </html>

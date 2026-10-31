@@ -1,7 +1,7 @@
-﻿from dataclasses import dataclass
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session, aliased
 
 from app.db.models.category import (
@@ -276,3 +276,33 @@ def require_active_subcategory(
         )
 
     return item
+
+
+@dataclass(frozen=True)
+class CatalogStats:
+    games: int
+    subcategories: int
+    inactive_subcategories: int
+    synced_at: datetime | None
+
+
+def get_catalog_stats(db: Session) -> CatalogStats:
+    is_subcategory = FunPayCategory.kind.in_(SUBCATEGORY_KINDS)
+    row = db.execute(
+        select(
+            func.count().filter(
+                FunPayCategory.kind == CATEGORY_KIND_GAME,
+                FunPayCategory.is_active.is_(True),
+            ),
+            func.count().filter(is_subcategory, FunPayCategory.is_active.is_(True)),
+            func.count().filter(is_subcategory, FunPayCategory.is_active.is_(False)),
+            func.max(FunPayCategory.synced_at),
+        )
+    ).one()
+
+    return CatalogStats(
+        games=row[0],
+        subcategories=row[1],
+        inactive_subcategories=row[2],
+        synced_at=row[3],
+    )

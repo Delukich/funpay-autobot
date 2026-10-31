@@ -40,3 +40,6 @@ Thumbs.db
 # Local generated files
 dist/
 build/
+
+# Local Claude Code tooling
+.claude/

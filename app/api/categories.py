@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Generator
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -17,6 +18,7 @@ from app.integrations.funpay.client import FunPayClient
 from app.integrations.funpay.offers import FunPayPageError
 from app.services.funpay_categories import (
     CategorySyncError,
+    get_catalog_stats,
     get_subcategory_with_game,
     search_funpay_games,
     search_funpay_subcategories,
@@ -46,6 +48,13 @@ class OfferFormFieldResponse(BaseModel):
 class OfferFormResponse(BaseModel):
     currency: str | None
     fields: list[OfferFormFieldResponse]
+
+
+class CatalogStatsResponse(BaseModel):
+    games: int
+    subcategories: int
+    inactive_subcategories: int
+    synced_at: datetime | None
 
 
 class CategorySyncResponse(BaseModel):
@@ -80,6 +89,17 @@ def get_games(
     db: Session = Depends(get_db),
 ):
     return search_funpay_games(db, query=q, limit=limit)
+
+
+@router.get("/stats", response_model=CatalogStatsResponse)
+def get_stats(db: Session = Depends(get_db)):
+    stats = get_catalog_stats(db)
+    return CatalogStatsResponse(
+        games=stats.games,
+        subcategories=stats.subcategories,
+        inactive_subcategories=stats.inactive_subcategories,
+        synced_at=stats.synced_at,
+    )
 
 
 @router.get("/{category_id}", response_model=SubcategoryResponse)

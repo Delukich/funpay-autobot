@@ -1,4 +1,4 @@
-﻿"""Parser of the FunPay homepage game catalog.
+"""Parser of the FunPay homepage game catalog.
 
 Each `div.promo-game-item` block on https://funpay.com/ groups one or more
 games (regional variants of the same title share a block):
