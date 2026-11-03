@@ -164,3 +164,11 @@ class FunPayClient:
         """Seller's own offers (active and inactive) in a lots subcategory."""
 
         return parse_own_offers(self._get_page(f"{self.BASE_URL}lots/{node_id}/trade"))
+
+    def get_category_page(self, node_id: int) -> str:
+        """Public page of a lots subcategory with other sellers' offers.
+
+        With the session cookie prices are shown in the account currency.
+        """
+
+        return self._get_page(f"{self.BASE_URL}lots/{node_id}/")

@@ -15,6 +15,11 @@ from app.core.config import settings
 from app.integrations.funpay.client import FunPayClient
 from app.integrations.telegram import TelegramError
 from app.services.notifications import send_telegram, telegram_configured
+from app.api.schemas import serialize_subcategory
+from app.services.funpay_categories import (
+    get_subcategory_with_game,
+    require_active_subcategory,
+)
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
@@ -125,3 +130,31 @@ def send_telegram_test():
             detail=str(exc),
         ) from None
     return {"sent": True}
+
+
+class MarketCategoryUpdate(BaseModel):
+    category_id: int | None = Field(default=None, gt=0)
+
+
+@router.get("/market-category")
+def get_market_category(db: Session = Depends(get_db)):
+    category_id = get_or_create_settings(db).market_category_id
+    item = get_subcategory_with_game(db, category_id) if category_id else None
+    return {"category": serialize_subcategory(item) if item else None}
+
+
+@router.put("/market-category")
+def update_market_category(data: MarketCategoryUpdate, db: Session = Depends(get_db)):
+    if data.category_id is not None:
+        try:
+            require_active_subcategory(db, data.category_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from None
+
+    app_settings = get_or_create_settings(db)
+    app_settings.market_category_id = data.category_id
+    db.commit()
+    return get_market_category(db)

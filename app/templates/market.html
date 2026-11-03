@@ -1,0 +1,338 @@
+{% extends "base.html" %}
+
+{% block title %}Ринок{% endblock %}
+{% block eyebrow %}Аналіз категорії{% endblock %}
+{% block lead %}
+<p class="lead">
+  Застосунок переглядає лоти інших продавців у категорії, рахує ціни й
+  дивиться, що є в найсильніших лотах. Новий лот збирається з даних
+  <strong>твого</strong> товару — чужі тексти не копіюються.
+</p>
+{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h2>1. Категорія</h2>
+  <div class="form-grid">
+    <div class="field span-all">
+      <label for="category-search">Категорія FunPay</label>
+      <div class="category-picker" id="category-picker">
+        <div class="category-picker-selected" hidden></div>
+        <input id="category-search" class="category-picker-input" type="search"
+               placeholder="Почни вводити назву гри або категорії..." />
+        <ul class="category-picker-results" hidden></ul>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="analyze-button" class="btn-primary" type="button">Проаналізувати</button>
+      <button id="refresh-button" type="button">Оновити дані з FunPay</button>
+      <button id="save-default-button" type="button">Зробити категорією за замовчуванням</button>
+    </div>
+  </div>
+  <p id="category-message" class="message" role="status"></p>
+</section>
+
+<section id="analysis-panel" class="panel" hidden>
+  <h2 id="analysis-heading">2. Огляд ринку</h2>
+  <div id="analysis-summary" class="stat-grid"></div>
+
+  <h3>Що є в найсильніших лотах</h3>
+  <div id="analysis-insights"></div>
+
+  <h3>Параметри категорії</h3>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Параметр</th><th>Вказують</th><th>Типові значення</th></tr></thead>
+      <tbody id="params-body"></tbody>
+    </table>
+  </div>
+
+  <h3>Найсильніші лоти</h3>
+  <p class="field-hint">Рейтинг продавця × кількість відгуків, онлайн, автовидача. Рекламні лоти не враховуються.</p>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Назва</th><th>Ціна</th><th>Продавець</th><th>Особливості</th><th></th></tr></thead>
+      <tbody id="top-body"></tbody>
+    </table>
+  </div>
+</section>
+
+<section id="builder-panel" class="panel" hidden>
+  <h2>3. Новий лот для твого товару</h2>
+
+  <form id="builder-form" class="form-grid">
+    <div class="field">
+      <label for="product">Товар</label>
+      <select id="product" required></select>
+    </div>
+    <div class="field">
+      <label for="price-strategy">Ціна</label>
+      <select id="price-strategy">
+        <option value="recommended">Медіана схожих лотів</option>
+        <option value="competitive">Конкурентна (нижня чверть)</option>
+        <option value="product">Ціна з товару</option>
+      </select>
+    </div>
+    <div id="param-fields" class="form-grid span-all"></div>
+    <div class="field span-all">
+      <label for="auto-delivery">Товари для автовидачі (необов'язково)</label>
+      <textarea id="auto-delivery" placeholder="Один рядок — один товар"></textarea>
+    </div>
+    <div class="actions">
+      <button class="btn-primary" type="submit">Згенерувати лот</button>
+    </div>
+  </form>
+  <p id="builder-message" class="message" role="status"></p>
+
+  <div id="suggestion" hidden>
+    <ul id="suggestion-notes" class="notes-list"></ul>
+
+    <form id="draft-form" class="form-grid">
+      <div class="field span-all">
+        <label for="s-title">Заголовок</label>
+        <input id="s-title" maxlength="200" required />
+      </div>
+      <div class="field span-all">
+        <label for="s-description">Опис</label>
+        <textarea id="s-description" required></textarea>
+      </div>
+      <div class="field">
+        <label for="s-price">Ціна <span id="s-currency"></span></label>
+        <input id="s-price" type="number" min="0.01" step="0.01" required />
+        <p id="s-price-hint" class="field-hint"></p>
+      </div>
+      <div class="field">
+        <span class="muted">Поля FunPay</span>
+        <p id="s-extra" class="field-hint">—</p>
+      </div>
+      <label class="check span-all"><input id="s-queue" type="checkbox" checked /> Одразу поставити в чергу публікації</label>
+      <label class="check span-all"><input id="s-active" type="checkbox" /> Лот одразу активний (видимий покупцям)</label>
+      <div class="actions">
+        <button class="btn-primary" type="submit">Створити</button>
+      </div>
+    </form>
+    <p id="draft-message" class="message" role="status"></p>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/category-picker.js"></script>
+<script>
+  const categoryMessage = document.getElementById("category-message");
+  const analysisPanel = document.getElementById("analysis-panel");
+  const builderPanel = document.getElementById("builder-panel");
+  const paramFields = document.getElementById("param-fields");
+  const builderMessage = document.getElementById("builder-message");
+  const draftMessage = document.getElementById("draft-message");
+  const productSelect = document.getElementById("product");
+  const picker = new CategoryPicker(document.getElementById("category-picker"));
+
+  let analysis = null;
+  let suggestion = null;
+
+  const percent = (share) => `${Math.round(share * 100)}%`;
+
+  function stat(label, value) {
+    return el("div", { className: "stat" }, el("span", { className: "muted" }, label), el("strong", {}, value));
+  }
+
+  function renderAnalysis(data) {
+    const currency = data.currency || "";
+    document.getElementById("analysis-heading").textContent = `2. Огляд ринку: ${data.game} → ${data.category}`;
+
+    document.getElementById("analysis-summary").replaceChildren(
+      stat("Лотів", `${data.regular}${data.promoted ? ` (+${data.promoted} реклама)` : ""}`),
+      stat("Мінімальна ціна", formatMoney(data.prices.min, currency)),
+      stat("Нижня чверть", formatMoney(data.prices.p25, currency)),
+      stat("Медіана", formatMoney(data.prices.median, currency)),
+      stat("Верхня чверть", formatMoney(data.prices.p75, currency)),
+      stat("Продавців онлайн", percent(data.online_share)),
+      stat("З автовидачею", percent(data.auto_share)),
+    );
+
+    const insights = [
+      `Автовидача в ${percent(data.top_auto_share)} найсильніших лотів.`,
+      `Емодзі в назві — ${percent(data.top_emoji_share)} найсильніших лотів.`,
+      data.title_length ? `Типова довжина назви — близько ${data.title_length} символів.` : null,
+      `Ціни найсильніших лотів: ${formatMoney(data.top_prices.min, currency)} – ${formatMoney(data.top_prices.max, currency)}, медіана ${formatMoney(data.top_prices.median, currency)}.`,
+    ].filter(Boolean);
+    const keywords = el("p", {}, "Часті слова в назвах: ");
+    for (const [word, count] of data.keywords) {
+      keywords.append(el("span", { className: "badge" }, `${word} · ${count}`), " ");
+    }
+    document.getElementById("analysis-insights").replaceChildren(
+      el("ul", { className: "notes-list" }, ...insights.map((text) => el("li", {}, text))),
+      data.keywords.length ? keywords : "",
+    );
+
+    document.getElementById("params-body").replaceChildren(
+      ...(data.params.length
+        ? data.params.map((param) =>
+            el("tr", {},
+              el("td", {}, param.label),
+              el("td", {}, percent(param.share)),
+              el("td", {}, param.numeric
+                ? `медіана ${param.median}; часто: ${param.values.map((v) => v[1]).join(", ")}`
+                : param.values.map((v) => `${v[1]} (${v[2]})`).join(", ")),
+            ))
+        : [el("tr", {}, el("td", { colSpan: 3 }, "У цій категорії немає параметрів."))]),
+    );
+
+    document.getElementById("top-body").replaceChildren(
+      ...data.top_offers.map((offer) =>
+        el("tr", {},
+          el("td", {}, offer.title),
+          el("td", { className: "nowrap" }, formatMoney(offer.price, currency)),
+          el("td", {}, `${offer.seller} · ${offer.rating ?? "—"}★ · ${offer.reviews} відгуків`),
+          el("td", {}, [offer.online ? "онлайн" : null, offer.auto_delivery ? "автовидача" : null].filter(Boolean).join(", ") || "—"),
+          el("td", {}, el("a", { href: offer.url, target: "_blank", rel: "noopener noreferrer" }, "Відкрити")),
+        )),
+    );
+
+    renderParamFields(data.params);
+    analysisPanel.hidden = false;
+    builderPanel.hidden = false;
+    document.getElementById("suggestion").hidden = true;
+  }
+
+  function renderParamFields(params) {
+    paramFields.replaceChildren();
+    for (const param of params.filter((item) => item.form_field)) {
+      const id = `param-${param.id}`;
+      let control;
+      if (param.options.length) {
+        control = el("select", {}, el("option", { value: "" }, "Не вибрано"),
+          ...param.options.map(([value, text]) => el("option", { value }, text)));
+      } else {
+        control = el("input", { type: param.numeric ? "number" : "text" });
+        if (param.numeric) control.min = "0";
+        if (param.median) control.placeholder = `напр. ${param.median}`;
+      }
+      control.id = id;
+      control.dataset.param = param.id;
+      paramFields.append(el("div", { className: "field" }, el("label", { htmlFor: id }, param.label), control));
+    }
+  }
+
+  async function analyze(refresh = false) {
+    if (picker.value === null) {
+      setMessage(categoryMessage, "Спочатку обери категорію.", "error");
+      return;
+    }
+    setMessage(categoryMessage, "Переглядаємо лоти на FunPay...");
+    try {
+      analysis = await requestJson(`/api/market/${picker.value}/analysis${refresh ? "?refresh=true" : ""}`);
+      renderAnalysis(analysis);
+      setMessage(categoryMessage, `Проаналізовано лотів: ${analysis.total}.`, "success");
+    } catch (error) {
+      setMessage(categoryMessage, error.message, "error");
+    }
+  }
+
+  document.getElementById("analyze-button").addEventListener("click", () => analyze());
+  document.getElementById("refresh-button").addEventListener("click", () => analyze(true));
+  document.getElementById("save-default-button").addEventListener("click", async () => {
+    try {
+      await requestJson("/api/settings/market-category", { method: "PUT", body: { category_id: picker.value } });
+      setMessage(categoryMessage, picker.value ? "Категорію збережено за замовчуванням." : "Категорію за замовчуванням прибрано.", "success");
+    } catch (error) {
+      setMessage(categoryMessage, error.message, "error");
+    }
+  });
+
+  document.getElementById("builder-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const params = {};
+    for (const control of paramFields.querySelectorAll("[data-param]")) {
+      if (control.value.trim()) params[control.dataset.param] = control.value.trim();
+    }
+    const autoDelivery = document.getElementById("auto-delivery").value.trim();
+
+    setMessage(builderMessage, "Складаємо лот...");
+    try {
+      suggestion = await requestJson(`/api/market/${analysis.category_id}/suggest`, {
+        method: "POST",
+        body: {
+          product_id: Number(productSelect.value),
+          params,
+          price_strategy: document.getElementById("price-strategy").value,
+          auto_delivery: Boolean(autoDelivery),
+        },
+      });
+      document.getElementById("s-title").value = suggestion.title;
+      document.getElementById("s-description").value = suggestion.description;
+      document.getElementById("s-price").value = suggestion.price ?? "";
+      document.getElementById("s-currency").textContent = analysis.currency ? `(${analysis.currency})` : "";
+      document.getElementById("s-price-hint").textContent = suggestion.comparable
+        ? `Схожих лотів: ${suggestion.comparable.count}; їхні ціни ${formatMoney(suggestion.comparable.p25)} – ${formatMoney(suggestion.comparable.p75)}.`
+        : "Ціна по всій категорії.";
+      const extra = Object.entries(suggestion.extra_fields);
+      document.getElementById("s-extra").textContent = extra.length ? extra.map(([k, v]) => `${k} = ${v}`).join("; ") : "—";
+      document.getElementById("suggestion-notes").replaceChildren(...suggestion.notes.map((note) => el("li", {}, note)));
+      document.getElementById("suggestion").hidden = false;
+      setMessage(builderMessage, "Перевір і за потреби відредагуй лот перед створенням.", "success");
+    } catch (error) {
+      setMessage(builderMessage, error.message, "error");
+    }
+  });
+
+  document.getElementById("draft-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const queue = document.getElementById("s-queue").checked;
+    setMessage(draftMessage, "Створюємо чернетку...");
+
+    try {
+      const draft = await requestJson("/api/drafts", {
+        method: "POST",
+        body: {
+          product_id: Number(productSelect.value),
+          title: document.getElementById("s-title").value.trim(),
+          description: document.getElementById("s-description").value.trim(),
+          price: document.getElementById("s-price").value,
+          funpay_subcategory_id: analysis.category_id,
+          extra_fields: suggestion.extra_fields,
+          auto_delivery_items: document.getElementById("auto-delivery").value.trim() || null,
+        },
+      });
+
+      if (!queue) {
+        setMessage(draftMessage, `Чернетку №${draft.id} створено. Перевір її на сторінці «Чернетки».`, "success");
+        return;
+      }
+
+      await requestJson(`/api/drafts/${draft.id}/status`, { method: "PATCH", body: { status: "ready" } });
+      const publication = await requestJson("/api/publications", {
+        method: "POST",
+        body: { draft_id: draft.id, make_active: document.getElementById("s-active").checked, mode: "auto" },
+      });
+      setMessage(
+        draftMessage,
+        `Чернетку №${draft.id} створено, завдання #${publication.id} у черзі. Результат — на сторінці «Публікації».`,
+        "success",
+      );
+    } catch (error) {
+      setMessage(draftMessage, error.message, "error");
+    }
+  });
+
+  (async function init() {
+    try {
+      const products = await requestJson("/api/products?is_active=true");
+      productSelect.replaceChildren(
+        ...(products.length
+          ? products.map((product) => el("option", { value: product.id }, product.name))
+          : [el("option", { value: "" }, "Спочатку додай активний товар")]),
+      );
+
+      const saved = await requestJson("/api/settings/market-category");
+      if (saved.category) {
+        picker.setCategory(saved.category);
+        await analyze();
+      }
+    } catch (error) {
+      setMessage(categoryMessage, error.message, "error");
+    }
+  })();
+</script>
+{% endblock %}

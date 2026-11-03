@@ -1,0 +1,422 @@
+"""Market analysis of a FunPay category and a listing suggestion built from it.
+
+The analysis takes patterns from other sellers' offers — prices, which
+parameters and words appear in the titles of the strongest offers, how often
+they use auto-delivery and emojis. It never copies their texts: the
+suggested listing is assembled from the user's own product and parameters.
+"""
+
+import math
+import re
+import statistics
+import time
+from collections import Counter
+from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
+
+from sqlalchemy.orm import Session
+
+from app.db.models import Product
+from app.db.models.category import CATEGORY_KIND_LOTS
+from app.integrations.funpay.client import FunPayClient
+from app.integrations.funpay.market import MarketOffer, parse_category_page
+from app.integrations.funpay.offers import OfferForm
+from app.services.drafts import TITLE_MAX_LENGTH
+from app.services.funpay_categories import get_subcategory_with_game
+
+
+TOP_OFFERS = 20
+# Offers whose numeric parameters are within this share of the user's values
+# count as comparable for the price.
+COMPARABLE_TOLERANCE = Decimal("0.3")
+MIN_COMPARABLE = 3
+CACHE_SECONDS = 600
+CENT = Decimal("0.01")
+
+WORD_RE = re.compile(r"[^\W\d_]{3,}", re.UNICODE)
+EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF☀-➿⬀-⯿]")
+STOP_WORDS = {
+    "для", "без", "все", "всё", "или", "как", "это", "так", "под", "при", "что",
+    "the", "and", "for", "with", "you", "your",
+}
+
+# Page parameter -> offer form field (verified on Aion: data-server ↔ server_id,
+# data-f-level ↔ fields[level]).
+SPECIAL_FORM_FIELDS = {"server": "server_id", "side": "side_id"}
+
+
+class MarketError(Exception):
+    def __init__(self, message: str, status_code: int = 422):
+        self.message = message
+        self.status_code = status_code
+        super().__init__(message)
+
+
+@dataclass(frozen=True)
+class PriceStats:
+    count: int
+    min: Decimal | None
+    p25: Decimal | None
+    median: Decimal | None
+    p75: Decimal | None
+    max: Decimal | None
+
+
+@dataclass
+class ParamUsage:
+    id: str
+    label: str
+    form_field: str | None
+    share: float  # share of top offers that specify it
+    numeric: bool
+    median: str | None
+    # Most common values: (value, text, count).
+    values: list[tuple[str, str, int]] = field(default_factory=list)
+    # Options of the offer form field, for select parameters.
+    options: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass
+class MarketAnalysis:
+    category_id: int
+    node_id: int
+    game: str
+    category: str
+    currency: str | None
+    total: int
+    regular: int
+    promoted: int
+    online_share: float
+    auto_share: float
+    top_auto_share: float
+    top_emoji_share: float
+    title_length: int | None
+    prices: PriceStats
+    top_prices: PriceStats
+    recommended_price: Decimal | None
+    competitive_price: Decimal | None
+    keywords: list[tuple[str, int]]
+    params: list[ParamUsage]
+    top_offers: list[MarketOffer]
+    fetched_at: float
+    # All regular offers, for comparable prices; not exposed by the API.
+    offers: list[MarketOffer] = field(default_factory=list, repr=False)
+
+
+_cache: dict[int, MarketAnalysis] = {}
+
+
+def _money(value: Decimal | float) -> Decimal:
+    return Decimal(str(value)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def price_stats(prices: list[Decimal]) -> PriceStats:
+    if not prices:
+        return PriceStats(0, None, None, None, None, None)
+
+    values = sorted(prices)
+    if len(values) == 1:
+        quartiles = [values[0]] * 3
+    else:
+        quartiles = statistics.quantiles(values, n=4, method="inclusive")
+
+    return PriceStats(
+        count=len(values),
+        min=_money(values[0]),
+        p25=_money(quartiles[0]),
+        median=_money(statistics.median(values)),
+        p75=_money(quartiles[2]),
+        max=_money(values[-1]),
+    )
+
+
+def offer_score(offer: MarketOffer) -> float:
+    """Strength of an offer: seller rating × experience, online, auto-delivery."""
+
+    rating = (offer.rating or 0) / 5
+    return rating * math.log1p(offer.reviews) + (0.5 if offer.online else 0) + (0.3 if offer.auto_delivery else 0)
+
+
+def title_keywords(offers: list[MarketOffer], exclude: set[str], limit: int = 12) -> list[tuple[str, int]]:
+    counts: Counter[str] = Counter()
+    for offer in offers:
+        words = {word.casefold() for word in WORD_RE.findall(offer.title)}
+        counts.update(word for word in words if word not in STOP_WORDS and word not in exclude)
+    return [(word, count) for word, count in counts.most_common(limit) if count > 1]
+
+
+def _is_number(value: str) -> bool:
+    return bool(re.fullmatch(r"\d+(?:[.,]\d+)?", value or ""))
+
+
+def _form_field_name(param_id: str) -> str:
+    return SPECIAL_FORM_FIELDS.get(param_id, f"fields[{param_id}]")
+
+
+def param_usage(
+    param_id: str,
+    top: list[MarketOffer],
+    label: str,
+    value_labels: dict[str, str],
+    form: OfferForm | None,
+) -> ParamUsage:
+    values = [offer.params[param_id] for offer in top if offer.params.get(param_id)]
+
+    form_name = _form_field_name(param_id)
+    form_field = form.get(form_name) if form is not None else None
+
+    options = [option for option in (form_field.options if form_field else []) if option[0]]
+    # Select parameters (server, class...) have numeric IDs but are choices.
+    numeric = (
+        bool(values)
+        and not options
+        and param_id not in SPECIAL_FORM_FIELDS
+        and all(_is_number(value) for value in values)
+    )
+    option_text = {value.casefold(): text for value, text in options}
+
+    counted = Counter(values).most_common(5)
+    return ParamUsage(
+        id=param_id,
+        label=(form_field.label if form_field and form_field.label else label),
+        form_field=form_name if form_field is not None else None,
+        share=len(values) / len(top) if top else 0,
+        numeric=numeric,
+        median=(
+            format(statistics.median(Decimal(v.replace(",", ".")) for v in values), "f")
+            if numeric
+            else None
+        ),
+        values=[
+            (value, value_labels.get(value) or option_text.get(value.casefold()) or value, count)
+            for value, count in counted
+        ],
+        options=options,
+    )
+
+
+def analyze_category(
+    db: Session,
+    client: FunPayClient,
+    category_id: int,
+    use_cache: bool = True,
+) -> MarketAnalysis:
+    item = get_subcategory_with_game(db, category_id)
+    if item is None:
+        raise MarketError("Підкатегорію не знайдено.", 404)
+    if item.subcategory.kind != CATEGORY_KIND_LOTS:
+        raise MarketError("Аналіз доступний лише для категорій лотів, не для валюти.")
+
+    cached = _cache.get(category_id)
+    if use_cache and cached and time.time() - cached.fetched_at < CACHE_SECONDS:
+        return cached
+
+    node_id = item.subcategory.funpay_id
+    page = parse_category_page(client.get_category_page(node_id))
+    form = client.get_offer_form(node_id)
+
+    offers = [offer for offer in page.offers if offer.price is not None]
+    if not offers:
+        raise MarketError("У цій категорії зараз немає лотів інших продавців.", 404)
+
+    # Paid promotion is shown first regardless of quality; keep it out.
+    regular = [offer for offer in offers if not offer.promoted] or offers
+    top = sorted(regular, key=offer_score, reverse=True)[:TOP_OFFERS]
+
+    exclude = {word.casefold() for word in WORD_RE.findall(f"{item.game.name} {item.subcategory.name}")}
+    param_ids = sorted({key for offer in top for key in offer.params})
+    params = [
+        param_usage(
+            param_id,
+            top,
+            page.labels.get(param_id, param_id),
+            page.value_labels.get(param_id, {}),
+            form,
+        )
+        for param_id in param_ids
+    ]
+    params.sort(key=lambda usage: usage.share, reverse=True)
+
+    all_prices = price_stats([offer.price for offer in regular])
+    top_prices = price_stats([offer.price for offer in top])
+
+    analysis = MarketAnalysis(
+        category_id=category_id,
+        node_id=node_id,
+        game=item.game.name + (f" ({item.game.region})" if item.game.region else ""),
+        category=item.subcategory.name,
+        currency=next((offer.currency for offer in offers if offer.currency), None) or form.currency,
+        total=len(offers),
+        regular=len(regular),
+        promoted=len(offers) - len(regular),
+        online_share=sum(offer.online for offer in regular) / len(regular),
+        auto_share=sum(offer.auto_delivery for offer in regular) / len(regular),
+        top_auto_share=sum(offer.auto_delivery for offer in top) / len(top),
+        top_emoji_share=sum(bool(EMOJI_RE.search(offer.title)) for offer in top) / len(top),
+        title_length=int(statistics.median(len(offer.title) for offer in top)),
+        prices=all_prices,
+        top_prices=top_prices,
+        recommended_price=all_prices.median,
+        competitive_price=all_prices.p25,
+        keywords=title_keywords(top, exclude),
+        params=params,
+        top_offers=top,
+        fetched_at=time.time(),
+        offers=regular,
+    )
+    _cache[category_id] = analysis
+    return analysis
+
+
+@dataclass
+class ListingSuggestion:
+    title: str
+    description: str
+    price: Decimal | None
+    extra_fields: dict[str, str]
+    notes: list[str]
+    comparable: PriceStats | None = None
+
+
+def _number(value: str) -> Decimal | None:
+    try:
+        return Decimal(value.replace(",", "."))
+    except (ArithmeticError, ValueError):
+        return None
+
+
+def comparable_offers(
+    analysis: MarketAnalysis,
+    values: dict[str, str],
+) -> list[MarketOffer]:
+    """Offers with parameters close to the user's ones."""
+
+    usages = {usage.id: usage for usage in analysis.params}
+    result = []
+
+    for offer in analysis.offers:
+        matches = True
+        for key, value in values.items():
+            usage = usages.get(key)
+            other = offer.params.get(key)
+            if usage is None or not other:
+                continue
+            if usage.numeric:
+                mine, theirs = _number(value), _number(other)
+                if mine is None or theirs is None:
+                    continue
+                if abs(theirs - mine) > abs(mine) * COMPARABLE_TOLERANCE:
+                    matches = False
+                    break
+            elif other.casefold() != value.casefold():
+                matches = False
+                break
+        if matches:
+            result.append(offer)
+
+    return result
+
+
+def _param_text(usage: ParamUsage, value: str) -> str:
+    text = next((label for option, label in usage.options if option == value), None)
+    if text is None:
+        text = next((label for option, label, _ in usage.values if option == value), value)
+    return text
+
+
+def suggest_listing(
+    analysis: MarketAnalysis,
+    product: Product,
+    param_values: dict[str, str],
+    price_strategy: str = "recommended",
+    auto_delivery: bool = False,
+) -> ListingSuggestion:
+    """A new listing from the user's product, shaped like the strongest offers."""
+
+    usages = {usage.id: usage for usage in analysis.params}
+    values = {key: str(value).strip() for key, value in param_values.items() if str(value).strip()}
+
+    # Title: product name + parameters most top sellers show in their titles.
+    parts = [product.name.strip()]
+    for usage in analysis.params:
+        value = values.get(usage.id)
+        if value and usage.share >= 0.5:
+            text = _param_text(usage, value)
+            parts.append(f"{text} {usage.label.lower()}" if usage.numeric else text)
+    title = " | ".join(part for part in parts if part)[:TITLE_MAX_LENGTH]
+
+    lines = []
+    if product.description:
+        lines += [product.description.strip(), ""]
+    shown = [(usages[key], value) for key, value in values.items() if key in usages]
+    if shown:
+        lines.append("Параметри:")
+        lines += [f"• {usage.label}: {_param_text(usage, value)}" for usage, value in shown]
+        lines.append("")
+    lines.append(
+        "Видача: автоматично одразу після оплати."
+        if auto_delivery
+        else "Видача: вручну після оплати, щойно я буду онлайн."
+    )
+
+    # Prices depend on parameters (an account with 50k cups is not a starter
+    # account), so compare with similar offers when there are enough of them.
+    comparable = None
+    notes = []
+    if values:
+        similar = comparable_offers(analysis, values)
+        if len(similar) >= MIN_COMPARABLE:
+            comparable = price_stats([offer.price for offer in similar])
+        else:
+            notes.append(
+                f"Схожих лотів замало ({len(similar)}), ціна порахована по всій категорії."
+            )
+
+    base = comparable or analysis.prices
+    price = {
+        "recommended": base.median,
+        "competitive": base.p25,
+        "product": product.sale_price,
+    }.get(price_strategy, base.median)
+
+    extra_fields = {}
+    for key, value in values.items():
+        usage = usages.get(key)
+        if usage is None or usage.form_field is None:
+            continue
+        if usage.options:
+            # Page values are lowercased; the form expects its own spelling.
+            match = next((option for option, _ in usage.options if option.casefold() == value.casefold()), None)
+            if match is None:
+                continue
+            value = match
+        extra_fields[usage.form_field] = value
+
+    if analysis.top_auto_share >= 0.5 and not auto_delivery:
+        notes.append(
+            f"{round(analysis.top_auto_share * 100)}% найсильніших лотів мають автовидачу — "
+            "додай товари для автовидачі, якщо можеш."
+        )
+    if analysis.title_length and len(title) < analysis.title_length * 0.5:
+        notes.append(
+            f"Типова назва в кращих лотах — близько {analysis.title_length} символів; "
+            "додай у назву ключові деталі твого товару."
+        )
+    if analysis.keywords:
+        notes.append(
+            "Слова, які часто є в назвах кращих лотів: "
+            + ", ".join(word for word, _ in analysis.keywords[:8])
+            + ". Використовуй ті, що правдиво описують твій товар."
+        )
+    missing = [usage.label for usage in analysis.params if usage.share >= 0.5 and usage.id not in values]
+    if missing:
+        notes.append("Кращі продавці вказують: " + ", ".join(missing) + ".")
+
+    return ListingSuggestion(
+        title=title,
+        description="\n".join(lines).strip(),
+        price=price,
+        extra_fields=extra_fields,
+        notes=notes,
+        comparable=comparable,
+    )

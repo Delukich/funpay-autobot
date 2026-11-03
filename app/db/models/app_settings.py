@@ -1,7 +1,7 @@
 
 from decimal import Decimal
 
-from sqlalchemy import Numeric
+from sqlalchemy import ForeignKey, Numeric
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -15,4 +15,9 @@ class AppSettings(Base):
         Numeric(5, 2),
         nullable=False,
         default=Decimal("0.00"),
+    )
+    # FunPay subcategory analysed on the market page by default.
+    market_category_id: Mapped[int | None] = mapped_column(
+        ForeignKey("funpay_categories.id", ondelete="SET NULL"),
+        nullable=True,
     )

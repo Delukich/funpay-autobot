@@ -10,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.api.categories import router as categories_router
 from app.api.drafts import router as drafts_router
+from app.api.market import router as market_router
 from app.api.products import router as products_router
 from app.api.publications import router as publications_router
 from app.api.settings import router as settings_router
@@ -60,6 +61,7 @@ app.include_router(settings_router)
 app.include_router(drafts_router)
 app.include_router(publications_router)
 app.include_router(templates_router)
+app.include_router(market_router)
 
 app.mount(
     "/static",
@@ -107,6 +109,11 @@ def publications_page(request: Request):
         "publications",
         worker_enabled=settings.PUBLICATION_WORKER_ENABLED,
     )
+
+
+@app.get("/market", response_class=HTMLResponse, include_in_schema=False)
+def market_page(request: Request):
+    return render_page(request, "market.html", "market")
 
 
 @app.get("/templates", response_class=HTMLResponse, include_in_schema=False)

@@ -500,6 +500,39 @@ button:disabled {
     }
 }
 
+/* ---------- Market page ---------- */
+
+.stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.stat {
+    display: grid;
+    gap: 4px;
+    padding: 12px 14px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.stat strong {
+    font-size: 20px;
+}
+
+.notes-list {
+    margin: 0 0 12px;
+    padding-left: 20px;
+    color: var(--text-muted);
+}
+
+.panel h3 {
+    margin: 20px 0 10px;
+    font-size: 16px;
+}
+
 /* ---------- Key/value rows (settings) ---------- */
 
 .kv-row {
