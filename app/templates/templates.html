@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+
+{% block title %}Шаблони{% endblock %}
+{% block eyebrow %}Підготовка оголошень{% endblock %}
+{% block lead %}
+<p class="lead">
+  Шаблон заповнює заголовок і опис чернетки даними товару та категорії.
+  Обери його під час створення чернетки.
+</p>
+{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h2 id="form-heading">Новий шаблон</h2>
+  <p class="muted">Доступні підстановки: <span id="placeholders">—</span></p>
+
+  <form id="template-form" class="form-grid">
+    <div class="field span-all">
+      <label for="tpl-name">Назва шаблону</label>
+      <input id="tpl-name" maxlength="100" required />
+    </div>
+    <div class="field span-all">
+      <label for="tpl-title">Заголовок</label>
+      <input id="tpl-title" maxlength="200" required placeholder="{game} {region} — {name}" />
+    </div>
+    <div class="field span-all">
+      <label for="tpl-description">Опис</label>
+      <textarea id="tpl-description" required></textarea>
+    </div>
+    <div class="field span-all">
+      <label for="tpl-title-en">Заголовок англійською (необов'язково)</label>
+      <input id="tpl-title-en" maxlength="200" />
+    </div>
+    <div class="field span-all">
+      <label for="tpl-description-en">Опис англійською (необов'язково)</label>
+      <textarea id="tpl-description-en"></textarea>
+    </div>
+    <div class="actions">
+      <button id="save-button" class="btn-primary" type="submit">Зберегти шаблон</button>
+      <button id="cancel-button" type="button" hidden>Скасувати редагування</button>
+    </div>
+  </form>
+  <p id="message" class="message" role="status"></p>
+</section>
+
+<section class="panel">
+  <h2>Шаблони</h2>
+  <div class="toolbar">
+    <div class="field">
+      <label for="preview-product">Перегляд на прикладі товару</label>
+      <select id="preview-product"><option value="">Обери товар</option></select>
+    </div>
+  </div>
+  <div id="template-list" class="item-list">Завантаження...</div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const form = document.getElementById("template-form");
+  const fields = {
+    name: document.getElementById("tpl-name"),
+    title: document.getElementById("tpl-title"),
+    description: document.getElementById("tpl-description"),
+    title_en: document.getElementById("tpl-title-en"),
+    description_en: document.getElementById("tpl-description-en"),
+  };
+  const formHeading = document.getElementById("form-heading");
+  const cancelButton = document.getElementById("cancel-button");
+  const message = document.getElementById("message");
+  const list = document.getElementById("template-list");
+  const previewProduct = document.getElementById("preview-product");
+
+  let editingId = null;
+  let templates = [];
+
+  function resetForm() {
+    editingId = null;
+    form.reset();
+    formHeading.textContent = "Новий шаблон";
+    cancelButton.hidden = true;
+  }
+
+  function startEditing(template) {
+    editingId = template.id;
+    for (const [name, input] of Object.entries(fields)) input.value = template[name] ?? "";
+    formHeading.textContent = `Редагування шаблону «${template.name}»`;
+    cancelButton.hidden = false;
+    setMessage(message, "");
+    form.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  async function renderPreview(template, container) {
+    if (!previewProduct.value) {
+      container.textContent = "";
+      return;
+    }
+    try {
+      const result = await requestJson(`/api/templates/${template.id}/render`, {
+        method: "POST",
+        body: { product_id: Number(previewProduct.value) },
+      });
+      container.replaceChildren(
+        el("strong", {}, result.title || "—"),
+        el("p", { className: "description" }, result.description || "—"),
+      );
+    } catch (error) {
+      container.replaceChildren(el("span", { className: "text-danger" }, error.message));
+    }
+  }
+
+  function renderTemplate(template) {
+    const preview = el("div", { className: "template-preview" });
+    renderPreview(template, preview);
+
+    const edit = el("button", { type: "button", className: "btn-small" }, "Редагувати");
+    edit.addEventListener("click", () => startEditing(template));
+
+    const remove = el("button", { type: "button", className: "btn-small btn-danger" }, "Видалити");
+    remove.addEventListener("click", async () => {
+      if (!confirm(`Видалити шаблон «${template.name}»?`)) return;
+      try {
+        await requestJson(`/api/templates/${template.id}`, { method: "DELETE" });
+        if (editingId === template.id) resetForm();
+        setMessage(message, "Шаблон видалено.", "success");
+        await loadTemplates();
+      } catch (error) {
+        setMessage(message, error.message, "error");
+      }
+    });
+
+    return el(
+      "article",
+      { className: "item-card" },
+      el("h3", {}, template.name),
+      el("p", { className: "meta" }, template.title),
+      el("p", { className: "description" }, template.description),
+      preview,
+      el("div", { className: "actions" }, edit, remove),
+    );
+  }
+
+  async function loadTemplates() {
+    templates = await requestJson("/api/templates");
+    if (!templates.length) {
+      list.textContent = "Шаблонів поки немає.";
+      return;
+    }
+    list.replaceChildren(...templates.map(renderTemplate));
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const payload = Object.fromEntries(
+      Object.entries(fields).map(([name, input]) => [name, input.value.trim() || null]),
+    );
+    const wasEditing = editingId !== null;
+
+    try {
+      await requestJson(wasEditing ? `/api/templates/${editingId}` : "/api/templates", {
+        method: wasEditing ? "PUT" : "POST",
+        body: payload,
+      });
+      resetForm();
+      setMessage(message, wasEditing ? "Шаблон оновлено." : "Шаблон створено.", "success");
+      await loadTemplates();
+    } catch (error) {
+      setMessage(message, error.message, "error");
+    }
+  });
+
+  cancelButton.addEventListener("click", () => {
+    resetForm();
+    setMessage(message, "Редагування скасовано.");
+  });
+
+  previewProduct.addEventListener("change", () => {
+    list.replaceChildren(...templates.map(renderTemplate));
+  });
+
+  (async function init() {
+    try {
+      const placeholders = await requestJson("/api/templates/placeholders");
+      document.getElementById("placeholders").textContent = Object.entries(placeholders)
+        .map(([name, text]) => `{${name}} — ${text}`)
+        .join("; ");
+
+      const products = await requestJson("/api/products");
+      for (const product of products) {
+        previewProduct.append(el("option", { value: product.id }, product.name));
+      }
+
+      await loadTemplates();
+    } catch (error) {
+      setMessage(message, error.message, "error");
+      list.textContent = "Не вдалося завантажити шаблони.";
+    }
+  })();
+</script>
+{% endblock %}

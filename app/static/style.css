@@ -446,6 +446,18 @@ button:disabled {
     font-size: 14px;
 }
 
+.template-preview {
+    margin: 0 0 10px;
+    padding: 10px 12px;
+    background: var(--bg);
+    border-left: 3px solid var(--border-strong);
+    border-radius: 4px;
+}
+
+.template-preview:empty {
+    display: none;
+}
+
 .profit-positive {
     color: var(--success);
 }

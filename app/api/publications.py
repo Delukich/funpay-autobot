@@ -331,6 +331,7 @@ class ManualPublicationData(BaseModel):
     amount: int
     make_active: bool
     extra_fields: dict[str, str]
+    auto_delivery_items: str | None
 
 
 class ManualConfirm(BaseModel):

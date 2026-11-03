@@ -4,7 +4,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.api import categories, drafts, products, publications, settings
+from app.api import categories, drafts, products, publications, settings, templates
 from app.db.models import FunPayCategory
 from app.db.session import Base
 from app.main import app
@@ -35,7 +35,7 @@ def client(api_session_factory):
         finally:
             db.close()
 
-    for module in (categories, drafts, products, publications, settings):
+    for module in (categories, drafts, products, publications, settings, templates):
         app.dependency_overrides[module.get_db] = override_get_db
 
     # Without a `with` block the lifespan (publication worker) is not run,

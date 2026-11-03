@@ -22,6 +22,14 @@
     </div>
 
     <div class="field">
+      <label for="template">Шаблон</label>
+      <select id="template">
+        <option value="">Без шаблону</option>
+      </select>
+      <p class="field-hint">Заповнює заголовок і опис даними товару.</p>
+    </div>
+
+    <div class="field">
       <label for="price">Ціна <span id="price-currency"></span></label>
       <input id="price" name="price" type="number" min="0" step="0.01" />
       <p class="field-hint">У валюті акаунта FunPay.</p>
@@ -52,6 +60,16 @@
     <div class="field">
       <label for="amount">Наявність, шт.</label>
       <input id="amount" name="amount" type="number" min="1" step="1" placeholder="1" />
+      <p class="field-hint">З автовидачею FunPay рахує наявність сам.</p>
+    </div>
+
+    <div class="field span-all">
+      <label for="auto-delivery">Товари для автовидачі (необов'язково)</label>
+      <textarea id="auto-delivery" name="auto_delivery_items" placeholder="Один рядок — один товар"></textarea>
+      <p class="field-hint">
+        Якщо заповнено, FunPay видаватиме товари покупцям автоматично, згори донизу.
+        Вони зберігаються в локальній базі відкритим текстом.
+      </p>
     </div>
 
     <div class="field span-all">
@@ -131,6 +149,8 @@
   const descriptionEnInput = document.getElementById("description-en");
   const priceInput = document.getElementById("price");
   const amountInput = document.getElementById("amount");
+  const templateSelect = document.getElementById("template");
+  const autoDeliveryInput = document.getElementById("auto-delivery");
   const priceCurrency = document.getElementById("price-currency");
   const extraFieldset = document.getElementById("extra-fields");
   const extraStatus = document.getElementById("extra-fields-status");
@@ -251,6 +271,7 @@
     productSelect.disabled = busy || editingDraftId !== null;
     categoryPicker.setDisabled(busy);
     cancelButton.disabled = busy;
+    if (!busy) syncAmountState();
 
     saveButton.textContent = busy
       ? "Зберігаємо..."
@@ -269,6 +290,8 @@
     formHeading.textContent = "Нова чернетка";
     cancelButton.hidden = true;
     setFormBusy(false);
+    templateSelect.disabled = false;
+    syncAmountState();
   }
 
   function startEditing(draft) {
@@ -282,6 +305,10 @@
     descriptionEnInput.value = draft.description_en ?? "";
     priceInput.value = draft.price ?? "";
     amountInput.value = draft.amount ?? "";
+    autoDeliveryInput.value = draft.auto_delivery_items ?? "";
+    templateSelect.value = "";
+    templateSelect.disabled = true;
+    syncAmountState();
     categoryPicker.setCategory(draft.category);
     extraValues = { ...(draft.extra_fields || {}) };
     extraList.replaceChildren();
@@ -313,6 +340,47 @@
     productSelect.disabled = products.length === 0;
   }
 
+  function syncAmountState() {
+    const items = autoDeliveryInput.value.split("\n").filter((line) => line.trim());
+    amountInput.disabled = items.length > 0 || isSaving;
+    if (items.length) amountInput.placeholder = String(items.length);
+    else amountInput.placeholder = "1";
+  }
+
+  autoDeliveryInput.addEventListener("input", syncAmountState);
+
+  async function loadTemplates() {
+    const templates = await requestJson("/api/templates");
+    templateSelect.replaceChildren(
+      el("option", { value: "" }, templates.length ? "Без шаблону" : "Шаблонів немає"),
+      ...templates.map((template) => el("option", { value: template.id }, template.name)),
+    );
+  }
+
+  // Fills title and descriptions from the chosen template and product.
+  async function applyTemplate() {
+    if (editingDraftId !== null || !templateSelect.value || !productSelect.value) return;
+
+    try {
+      const rendered = await requestJson(`/api/templates/${templateSelect.value}/render`, {
+        method: "POST",
+        body: {
+          product_id: Number(productSelect.value),
+          funpay_subcategory_id: categoryPicker.value,
+        },
+      });
+      titleInput.value = rendered.title ?? "";
+      descriptionInput.value = rendered.description ?? "";
+      titleEnInput.value = rendered.title_en ?? "";
+      descriptionEnInput.value = rendered.description_en ?? "";
+      setMessage(message, "Текст заповнено із шаблону.");
+    } catch (error) {
+      setMessage(message, error.message, "error");
+    }
+  }
+
+  templateSelect.addEventListener("change", applyTemplate);
+
   // A new draft starts from the product's data; filled fields are kept.
   productSelect.addEventListener("change", () => {
     if (editingDraftId !== null) return;
@@ -327,6 +395,7 @@
       categoryPicker.setCategory(product.category);
       loadOfferForm(product.category);
     }
+    applyTemplate();
   });
 
   form.addEventListener("submit", async (event) => {
@@ -357,6 +426,7 @@
       description_en: descriptionEnInput.value.trim() || null,
       amount: amountInput.value ? Number(amountInput.value) : null,
       extra_fields: collectExtraFields(),
+      auto_delivery_items: autoDeliveryInput.value.trim() || null,
     };
 
     if (!isEditing) {
@@ -524,6 +594,7 @@
   (async function init() {
     try {
       await loadProducts();
+      await loadTemplates();
       await loadDrafts();
     } catch (error) {
       setMessage(message, `Не вдалося завантажити дані: ${error.message}`, "error");

@@ -12,6 +12,7 @@ from app.api.drafts import router as drafts_router
 from app.api.products import router as products_router
 from app.api.publications import router as publications_router
 from app.api.settings import router as settings_router
+from app.api.templates import router as templates_router
 from app.core.config import settings
 from app.jobs.runner import publication_worker_loop
 
@@ -52,6 +53,7 @@ app.include_router(categories_router)
 app.include_router(settings_router)
 app.include_router(drafts_router)
 app.include_router(publications_router)
+app.include_router(templates_router)
 
 app.mount(
     "/static",
@@ -99,6 +101,11 @@ def publications_page(request: Request):
         "publications",
         worker_enabled=settings.PUBLICATION_WORKER_ENABLED,
     )
+
+
+@app.get("/templates", response_class=HTMLResponse, include_in_schema=False)
+def templates_page(request: Request):
+    return render_page(request, "templates.html", "templates")
 
 
 @app.get("/settings", response_class=HTMLResponse, include_in_schema=False)

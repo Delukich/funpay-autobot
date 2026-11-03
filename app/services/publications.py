@@ -243,6 +243,7 @@ def manual_publication_data(db: Session, publication: Publication) -> dict:
         "amount": draft.amount or 1,
         "make_active": publication.make_active,
         "extra_fields": draft.extra_fields or {},
+        "auto_delivery_items": draft.auto_delivery_items,
     }
 
 

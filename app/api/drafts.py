@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.schemas import SubcategoryResponse, serialize_subcategory
-from app.db.models import ListingDraft, Product, Publication
+from app.db.models import ListingDraft, ListingTemplate, Product, Publication
 from app.db.models.publication import PUBLICATION_ACTIVE_STATUSES
 from app.db.session import SessionLocal
 from app.services.drafts import (
@@ -22,6 +22,7 @@ from app.services.drafts import (
     get_readiness_errors,
 )
 from app.services.funpay_categories import get_subcategory_with_game
+from app.services.templates import render_template
 
 router = APIRouter(prefix="/api/drafts", tags=["Drafts"])
 
@@ -72,6 +73,17 @@ class DraftOfferFields(BaseModel):
     description_en: str | None = None
     amount: int | None = Field(default=None, ge=1, le=1_000_000)
     extra_fields: dict[str, str | int | None] | None = None
+    auto_delivery_items: str | None = None
+
+    @field_validator("auto_delivery_items", mode="before")
+    @classmethod
+    def clean_items(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Поле повинно містити текст.")
+        lines = [line.strip() for line in value.splitlines() if line.strip()]
+        return "\n".join(lines) or None
 
     @field_validator("title_en", "description_en", mode="before")
     @classmethod
@@ -88,6 +100,8 @@ class DraftCreate(DraftOfferFields):
     """Omitted fields are taken from the product."""
 
     product_id: int = Field(gt=0)
+    # Title and descriptions are rendered from the template unless sent.
+    template_id: int | None = Field(default=None, gt=0)
     title: str | None = Field(default=None, max_length=TITLE_MAX_LENGTH)
     description: str | None = None
     price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
@@ -125,6 +139,7 @@ class DraftRead(BaseModel):
     price: Decimal | None
     amount: int | None
     extra_fields: dict[str, str] | None
+    auto_delivery_items: str | None
     funpay_subcategory_id: int | None
     category: SubcategoryResponse | None
     status: str
@@ -148,6 +163,7 @@ def serialize_draft(db: Session, draft: ListingDraft) -> DraftRead:
         price=draft.price,
         amount=draft.amount,
         extra_fields=draft.extra_fields,
+        auto_delivery_items=draft.auto_delivery_items,
         funpay_subcategory_id=draft.funpay_subcategory_id,
         category=category,
         status=draft.status,
@@ -228,7 +244,21 @@ def create_draft(
         )
 
     values = draft_defaults_from_product(product)
-    values.update(data.model_dump(include=data.model_fields_set - {"product_id"}))
+
+    if data.template_id is not None:
+        template = db.get(ListingTemplate, data.template_id)
+        if template is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Шаблон не знайдено.",
+            )
+        category_id = data.funpay_subcategory_id or product.funpay_subcategory_id
+        rendered = render_template(db, template, product, category_id)
+        values.update({name: value for name, value in rendered.items() if value})
+
+    values.update(
+        data.model_dump(include=data.model_fields_set - {"product_id", "template_id"})
+    )
 
     if not values["title"] or not values["description"]:
         raise HTTPException(
@@ -278,6 +308,7 @@ def update_draft(
         draft.description_en = data.description_en
         draft.amount = data.amount
         draft.extra_fields = data.extra_fields
+        draft.auto_delivery_items = data.auto_delivery_items
 
         # A ready draft must stay publishable after the edit.
         if draft.status == "ready":

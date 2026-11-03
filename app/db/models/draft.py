@@ -26,6 +26,9 @@ class ListingDraft(Base):
     amount: Mapped[int | None] = mapped_column(nullable=True)
     # Category-specific FunPay form fields: {"server_id": "194", ...}.
     extra_fields: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Goods for FunPay auto-delivery, one per line. Stored in plain text in
+    # the local database, like everything else here.
+    auto_delivery_items: Mapped[str | None] = mapped_column(Text, nullable=True)
     price: Mapped[Decimal | None] = mapped_column(
         Numeric(12, 2), nullable=True
     )

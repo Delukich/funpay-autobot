@@ -75,6 +75,9 @@ def build_publish_request(
             if value not in (None, "")
         },
         make_active=publication.make_active,
+        auto_delivery_items=tuple(
+            line for line in (draft.auto_delivery_items or "").splitlines() if line.strip()
+        ),
     )
 
 
