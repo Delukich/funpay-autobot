@@ -50,8 +50,18 @@ def build_publish_request(
             "а не валюту (chips)."
         )
 
+    linked_offer_ids = frozenset(
+        db.scalars(
+            select(Publication.funpay_offer_id).where(
+                Publication.funpay_offer_id.is_not(None),
+                Publication.draft_id != draft.id,
+            )
+        )
+    )
+
     return PublishRequest(
         node_id=category.funpay_id,
+        linked_offer_ids=linked_offer_ids,
         title=draft.title,
         title_en=draft.title_en,
         description=draft.description,
@@ -201,12 +211,15 @@ def _process_one(
     publication.published_at = datetime.now(timezone.utc)
     publication.funpay_offer_id = result.offer_id
     publication.external_url = result.url
-    publication.error_message = (
-        "Лот із такою назвою вже був на FunPay — прив'язано його, "
-        "новий не створювався."
-        if result.reused
-        else None
-    )
+    notes = []
+    if result.reused:
+        notes.append(
+            "Лот із такою назвою вже був на FunPay — прив'язано його, "
+            "новий не створювався."
+        )
+    if result.warning:
+        notes.append(result.warning)
+    publication.error_message = " ".join(notes) or None
     draft.status = "published"
     db.commit()
 

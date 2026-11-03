@@ -280,3 +280,29 @@ def test_recover_interrupted_publications(session_factory):
     publication = get_publication(session_factory)
     assert publication.status == "failed"
     assert publication.error_message == INTERRUPTED_MESSAGE
+
+
+def test_offers_of_other_drafts_are_passed_as_linked(session_factory):
+    with session_factory() as db:
+        other = add_ready_draft(db, lots_id(db), title="Other")
+        db.add(Publication(draft_id=other.id, status="published", funpay_offer_id=555))
+        db.commit()
+
+    requests = []
+
+    def publisher(request):
+        requests.append(request)
+        return PublishResult(offer_id=1, url="u", warning="Лот мав бути активним")
+
+    run(session_factory, publisher)
+
+    assert requests[0].linked_offer_ids == frozenset({555})
+    publication = get_publication_for_offer(session_factory, 1)
+    assert publication.error_message == "Лот мав бути активним"
+
+
+def get_publication_for_offer(session_factory, offer_id):
+    with session_factory() as db:
+        return db.scalars(
+            select(Publication).where(Publication.funpay_offer_id == offer_id)
+        ).one()

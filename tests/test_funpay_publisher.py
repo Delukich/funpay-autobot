@@ -156,3 +156,39 @@ def test_unknown_extra_field_is_rejected():
 def test_errors_are_classified(error, expected):
     with pytest.raises(expected):
         publish_offer(FakeClient(error=error), REQUEST)
+
+
+def test_offer_linked_to_another_draft_is_not_reused():
+    request = PublishRequest(
+        node_id=44,
+        title="Акаунт Aion 65 рівня",
+        description="Повний доступ",
+        price=Decimal("12.50"),
+        linked_offer_ids=frozenset({77}),
+    )
+    client = FakeClient(
+        before=[offer(77, "Акаунт Aion 65 рівня")],
+        after=[offer(77, "Акаунт Aion 65 рівня"), offer(78, "Акаунт Aion 65 рівня")],
+    )
+
+    result = publish_offer(client, request)
+
+    assert result.offer_id == 78
+    assert result.reused is False
+    assert client.saved is not None
+
+
+def test_wrong_offer_state_is_reported():
+    client = FakeClient(after=[offer(80950698, "Акаунт Aion 65 рівня", active=True)])
+
+    # REQUEST asks for an inactive offer.
+    result = publish_offer(client, REQUEST)
+
+    assert result.warning is not None
+    assert "неактивним" in result.warning
+
+
+def test_matching_state_has_no_warning():
+    client = FakeClient(after=[offer(1, "Акаунт Aion 65 рівня", active=False)])
+
+    assert publish_offer(client, REQUEST).warning is None

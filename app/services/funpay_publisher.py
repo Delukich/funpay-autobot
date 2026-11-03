@@ -50,6 +50,8 @@ class PublishRequest:
     amount: int | None = None
     extra_fields: dict[str, str] = field(default_factory=dict)
     make_active: bool = True
+    # Offers already linked to other drafts; never reused for this one.
+    linked_offer_ids: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class PublishResult:
     offer_id: int
     url: str
     reused: bool = False
+    warning: str | None = None
 
 
 Publisher = Callable[[PublishRequest], PublishResult]
@@ -70,7 +73,20 @@ def _find_offers(offers: list[OwnOffer], request: PublishRequest) -> list[OwnOff
     titles = {_normalize(request.title)}
     if request.title_en:
         titles.add(_normalize(request.title_en))
-    return [offer for offer in offers if _normalize(offer.summary) in titles]
+    return [
+        offer
+        for offer in offers
+        if _normalize(offer.summary) in titles
+        and offer.offer_id not in request.linked_offer_ids
+    ]
+
+
+def _state_warning(offer: OwnOffer, request: PublishRequest) -> str | None:
+    if offer.is_active == request.make_active:
+        return None
+    expected = "активним" if request.make_active else "неактивним"
+    actual = "активний" if offer.is_active else "неактивний"
+    return f"Лот мав бути {expected}, але на FunPay він {actual}. Перевір його."
 
 
 def build_offer_values(form: OfferForm, request: PublishRequest) -> dict[str, str | bool]:
@@ -130,6 +146,7 @@ def _publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResu
             offer_id=offer.offer_id,
             url=client.offer_edit_url(request.node_id, offer.offer_id),
             reused=True,
+            warning=_state_warning(offer, request),
         )
 
     form = client.get_offer_form(request.node_id)
@@ -156,6 +173,7 @@ def _publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResu
     return PublishResult(
         offer_id=offer.offer_id,
         url=client.offer_edit_url(request.node_id, offer.offer_id),
+        warning=_state_warning(offer, request),
     )
 
 
