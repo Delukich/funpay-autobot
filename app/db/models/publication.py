@@ -1,12 +1,19 @@
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, String, Text, func, text
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Numeric, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
 
 
 PUBLICATION_ACTIVE_STATUSES = ("pending", "processing")
+
+# State of the linked FunPay offer as last seen on FunPay.
+OFFER_STATE_ACTIVE = "active"
+OFFER_STATE_INACTIVE = "inactive"
+OFFER_STATE_MISSING = "missing"  # not among own offers any more
+OFFER_STATE_DELETED = "deleted"  # deleted from this application
 
 
 class Publication(Base):
@@ -49,6 +56,15 @@ class Publication(Base):
 
     funpay_offer_id: Mapped[int | None] = mapped_column(
         BigInteger, nullable=True, index=True
+    )
+    funpay_node_id: Mapped[int | None] = mapped_column(nullable=True)
+    offer_state: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    offer_price: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 2), nullable=True
+    )
+    offer_amount: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    offer_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     external_url: Mapped[str | None] = mapped_column(
         String(500), nullable=True

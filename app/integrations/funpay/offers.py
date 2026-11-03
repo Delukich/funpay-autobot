@@ -85,6 +85,11 @@ class OfferForm:
 
             data[item.name] = item.value if value is None else str(value)
 
+        # Hidden fields can be overridden too, e.g. "deleted" for removal.
+        for name in self.hidden:
+            if values.get(name) is not None:
+                data[name] = str(values[name])
+
         return data
 
 

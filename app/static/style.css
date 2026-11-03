@@ -454,6 +454,12 @@ button:disabled {
     color: var(--danger);
 }
 
+.offer-editor {
+    display: grid;
+    gap: 8px;
+    min-width: 200px;
+}
+
 /* ---------- Key/value rows (settings) ---------- */
 
 .kv-row {

@@ -63,6 +63,7 @@
       </select>
     </div>
     <button id="refresh-button" type="button">Оновити</button>
+    <button id="sync-offers-button" type="button">Перевірити лоти на FunPay</button>
   </div>
 
   <p id="list-message" class="message" role="status"></p>
@@ -109,7 +110,23 @@
   const formMessage = document.getElementById("form-message");
   const listMessage = document.getElementById("list-message");
 
+  const OFFER_STATES = {
+    active: ["Активний", "badge badge-success"],
+    inactive: ["Неактивний", "badge"],
+    missing: ["Не знайдено на FunPay", "badge badge-danger"],
+    deleted: ["Видалено", "badge"],
+  };
+
   let draftsById = new Map();
+
+  function hasLiveOffer(publication) {
+    return (
+      publication.status === "published" &&
+      publication.funpay_offer_id &&
+      publication.funpay_node_id &&
+      publication.offer_state !== "deleted"
+    );
+  }
 
   function showRowMessage(text) {
     body.replaceChildren(el("tr", {}, el("td", { colSpan: COLUMNS }, text)));
@@ -137,8 +154,16 @@
           { href: publication.external_url, target: "_blank", rel: "noopener noreferrer" },
           `Лот #${publication.funpay_offer_id}`,
         ),
-        publication.make_active ? "" : " (неактивний)",
       );
+
+      const state = OFFER_STATES[publication.offer_state];
+      if (state) cell.append(" ", el("span", { className: state[1] }, state[0]));
+
+      const details = [];
+      if (publication.offer_price !== null) details.push(`ціна ${formatMoney(publication.offer_price)}`);
+      if (publication.offer_amount) details.push(`наявність ${publication.offer_amount}`);
+      if (publication.offer_checked_at) details.push(`перевірено ${formatDate(publication.offer_checked_at)}`);
+      if (details.length) cell.append(el("span", { className: "cell-note" }, details.join(" · ")));
     }
     if (publication.error_message) {
       cell.append(el("span", { className: "cell-note" }, publication.error_message));
@@ -184,7 +209,74 @@
       actions.append(retry);
     }
 
+    if (hasLiveOffer(publication)) {
+      const edit = el("button", { type: "button", className: "btn-small" }, "Змінити");
+      edit.addEventListener("click", () => showOfferEditor(publication, actions));
+
+      const remove = el("button", { type: "button", className: "btn-small btn-danger" }, "Видалити лот");
+      remove.addEventListener("click", () => {
+        if (!confirm(`Видалити лот #${publication.funpay_offer_id} з FunPay? Цю дію не можна скасувати.`)) return;
+        runAction(remove, `/api/publications/${publication.id}/offer`, "DELETE",
+          `Лот #${publication.funpay_offer_id} видалено з FunPay. Чернетку можна опублікувати знову.`);
+      });
+
+      actions.append(edit, remove);
+    }
+
     return el("td", {}, actions.childNodes.length ? actions : "—");
+  }
+
+  // Inline form to change price, amount and activity of a published offer.
+  function showOfferEditor(publication, container) {
+    const price = el("input", {
+      type: "number", min: "0.01", step: "0.01",
+      value: publication.offer_price ?? "", ariaLabel: "Ціна",
+    });
+    const amount = el("input", {
+      type: "number", min: "0", step: "1",
+      value: publication.offer_amount ?? "", ariaLabel: "Наявність",
+    });
+    const active = el("input", {
+      type: "checkbox", checked: publication.offer_state !== "inactive",
+    });
+    const save = el("button", { type: "button", className: "btn-small btn-primary" }, "Зберегти на FunPay");
+    const cancel = el("button", { type: "button", className: "btn-small" }, "Скасувати");
+
+    const editor = el(
+      "div",
+      { className: "offer-editor" },
+      el("label", { className: "field" }, "Ціна", price),
+      el("label", { className: "field" }, "Наявність", amount),
+      el("label", { className: "check" }, active, "Активний"),
+      el("div", { className: "actions" }, save, cancel),
+    );
+    container.replaceWith(editor);
+
+    cancel.addEventListener("click", () => loadPublications());
+    save.addEventListener("click", async () => {
+      const changes = {};
+      if (price.value && price.value !== String(publication.offer_price ?? "")) changes.price = price.value;
+      if (amount.value && amount.value !== String(publication.offer_amount ?? "")) {
+        changes.amount = Number(amount.value);
+      }
+      if (active.checked !== (publication.offer_state !== "inactive")) changes.active = active.checked;
+
+      if (!Object.keys(changes).length) {
+        setMessage(listMessage, "Нічого не змінено.");
+        return;
+      }
+
+      save.disabled = true;
+      setMessage(listMessage, `Зберігаємо лот #${publication.funpay_offer_id} на FunPay...`);
+      try {
+        await requestJson(`/api/publications/${publication.id}/offer`, { method: "PATCH", body: changes });
+        setMessage(listMessage, `Лот #${publication.funpay_offer_id} оновлено й перевірено на FunPay.`, "success");
+        await loadPublications();
+      } catch (error) {
+        setMessage(listMessage, error.message, "error");
+        save.disabled = false;
+      }
+    });
   }
 
   function renderPublication(publication) {
@@ -255,6 +347,26 @@
   });
 
   statusFilter.addEventListener("change", loadPublications);
+
+  document.getElementById("sync-offers-button").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    setMessage(listMessage, "Перевіряємо лоти на FunPay...");
+    try {
+      const result = await requestJson("/api/publications/sync-offers", { method: "POST" });
+      setMessage(
+        listMessage,
+        `Перевірено лотів: ${result.checked}. Активних: ${result.active}, ` +
+          `неактивних: ${result.inactive}, не знайдено: ${result.missing}.`,
+        result.missing ? "error" : "success",
+      );
+      await loadPublications();
+    } catch (error) {
+      setMessage(listMessage, error.message, "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
   document.getElementById("refresh-button").addEventListener("click", async () => {
     setMessage(listMessage, "");
     await loadDrafts().catch((error) => setMessage(formMessage, error.message, "error"));

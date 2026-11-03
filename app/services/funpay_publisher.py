@@ -11,7 +11,8 @@ Flow (verified against FunPay, see app/integrations/funpay/offers.py):
    publication counts as successful.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
 
@@ -50,6 +51,8 @@ class PublishRequest:
     amount: int | None = None
     extra_fields: dict[str, str] = field(default_factory=dict)
     make_active: bool = True
+    # Goods for FunPay auto-delivery, one per line; empty = no auto-delivery.
+    auto_delivery_items: tuple[str, ...] = ()
     # Offers already linked to other drafts; never reused for this one.
     linked_offer_ids: frozenset[int] = frozenset()
 
@@ -60,6 +63,7 @@ class PublishResult:
     url: str
     reused: bool = False
     warning: str | None = None
+    is_active: bool | None = None
 
 
 Publisher = Callable[[PublishRequest], PublishResult]
@@ -104,10 +108,14 @@ def build_offer_values(form: OfferForm, request: PublishRequest) -> dict[str, st
         "fields[desc][ru]": request.description,
         "fields[desc][en]": request.description_en or request.description,
         "price": format(request.price, "f"),
-        "amount": str(request.amount or 1),
         "active": request.make_active,
-        "auto_delivery": False,
+        "auto_delivery": bool(request.auto_delivery_items),
     }
+    if request.auto_delivery_items:
+        # With auto-delivery FunPay hides "amount" and counts the goods.
+        values["secrets"] = "\n".join(request.auto_delivery_items)
+    else:
+        values["amount"] = str(request.amount or 1)
     values.update(request.extra_fields)
     return values
 
@@ -121,9 +129,12 @@ def _describe_errors(form: OfferForm, errors: list[tuple[str, str]]) -> str:
     return "; ".join(parts)
 
 
-def publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResult:
+@contextmanager
+def funpay_errors() -> Iterator[None]:
+    """Turn FunPay/HTTP failures into PublishError with a readable message."""
+
     try:
-        return _publish_offer(client, request)
+        yield
     except FunPayPageError as exc:
         raise PermanentPublishError(str(exc)) from exc
     except httpx.HTTPStatusError as exc:
@@ -138,6 +149,17 @@ def publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResul
         ) from exc
 
 
+def describe_save_errors(form: OfferForm, result) -> str:
+    details = _describe_errors(form, result.errors)
+    message = result.error or "FunPay не зберіг лот."
+    return f"{message} {details}".strip()
+
+
+def publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResult:
+    with funpay_errors():
+        return _publish_offer(client, request)
+
+
 def _publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResult:
     existing = _find_offers(client.get_own_offers(request.node_id), request)
     if existing:
@@ -147,6 +169,7 @@ def _publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResu
             url=client.offer_edit_url(request.node_id, offer.offer_id),
             reused=True,
             warning=_state_warning(offer, request),
+            is_active=offer.is_active,
         )
 
     form = client.get_offer_form(request.node_id)
@@ -157,9 +180,7 @@ def _publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResu
     )
 
     if not result.done:
-        details = _describe_errors(form, result.errors)
-        message = result.error or "FunPay не зберіг лот."
-        raise PermanentPublishError(f"{message} {details}".strip())
+        raise PermanentPublishError(describe_save_errors(form, result))
 
     created = _find_offers(client.get_own_offers(request.node_id), request)
     if not created:
@@ -174,6 +195,7 @@ def _publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResu
         offer_id=offer.offer_id,
         url=client.offer_edit_url(request.node_id, offer.offer_id),
         warning=_state_warning(offer, request),
+        is_active=offer.is_active,
     )
 
 

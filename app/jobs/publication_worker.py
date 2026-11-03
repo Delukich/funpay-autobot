@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import FunPayCategory, ListingDraft, Publication
 from app.db.models.category import CATEGORY_KIND_LOTS
+from app.db.models.publication import OFFER_STATE_ACTIVE, OFFER_STATE_INACTIVE
 from app.db.session import SessionLocal
 from app.services.drafts import get_readiness_errors
 from app.services.funpay_publisher import (
@@ -210,7 +211,14 @@ def _process_one(
     publication.status = "published"
     publication.published_at = datetime.now(timezone.utc)
     publication.funpay_offer_id = result.offer_id
+    publication.funpay_node_id = request.node_id
     publication.external_url = result.url
+    if result.is_active is not None:
+        publication.offer_state = (
+            OFFER_STATE_ACTIVE if result.is_active else OFFER_STATE_INACTIVE
+        )
+        publication.offer_price = request.price
+        publication.offer_checked_at = publication.published_at
     notes = []
     if result.reused:
         notes.append(

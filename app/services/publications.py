@@ -1,8 +1,11 @@
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.db.models import ListingDraft, Publication
-from app.db.models.publication import PUBLICATION_ACTIVE_STATUSES
+from app.db.models.publication import (
+    OFFER_STATE_DELETED,
+    PUBLICATION_ACTIVE_STATUSES,
+)
 from app.services.drafts import get_readiness_errors
 
 
@@ -63,7 +66,15 @@ def ensure_no_open_publication(
 
     statement = select(Publication).where(
         Publication.draft_id == draft_id,
-        Publication.status.in_((*PUBLICATION_ACTIVE_STATUSES, "published")),
+        or_(
+            Publication.status.in_(PUBLICATION_ACTIVE_STATUSES),
+            # A published offer that was deleted no longer blocks the draft.
+            (Publication.status == "published")
+            & or_(
+                Publication.offer_state.is_(None),
+                Publication.offer_state != OFFER_STATE_DELETED,
+            ),
+        ),
     )
     if exclude_id is not None:
         statement = statement.where(Publication.id != exclude_id)
