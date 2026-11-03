@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,6 +16,11 @@ from app.api.settings import router as settings_router
 from app.api.templates import router as templates_router
 from app.core.config import settings
 from app.jobs.runner import publication_worker_loop
+
+# Uvicorn configures only its own loggers; show the application's INFO
+# messages (worker progress, publication results) in the console too.
+logging.basicConfig(format="%(levelname)s %(name)s: %(message)s")
+logging.getLogger("app").setLevel(logging.INFO)
 
 
 @asynccontextmanager
