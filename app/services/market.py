@@ -19,13 +19,15 @@ from sqlalchemy.orm import Session
 from app.db.models import Product
 from app.db.models.category import CATEGORY_KIND_LOTS
 from app.integrations.funpay.client import FunPayClient
-from app.integrations.funpay.market import MarketOffer, parse_category_page
+from app.integrations.funpay.market import CategoryPage, MarketOffer, parse_category_page
 from app.integrations.funpay.offers import OfferForm
 from app.services.drafts import TITLE_MAX_LENGTH
 from app.services.funpay_categories import get_subcategory_with_game
 
 
 TOP_OFFERS = 20
+# Big shops list many similar offers; keep the strongest list varied.
+MAX_PER_SELLER = 2
 # Offers whose numeric parameters are within this share of the user's values
 # count as comparable for the price.
 COMPARABLE_TOLERANCE = Decimal("0.3")
@@ -50,6 +52,44 @@ class MarketError(Exception):
         self.message = message
         self.status_code = status_code
         super().__init__(message)
+
+
+@dataclass(frozen=True)
+class SellerFilter:
+    """Range of seller rating (stars 0–5) and number of reviews; None = no limit."""
+
+    min_rating: int | None = None
+    max_rating: int | None = None
+    min_reviews: int | None = None
+    max_reviews: int | None = None
+
+    def validate(self) -> None:
+        for low, high, name in (
+            (self.min_rating, self.max_rating, "рейтингу"),
+            (self.min_reviews, self.max_reviews, "кількості відгуків"),
+        ):
+            if low is not None and high is not None and low > high:
+                raise MarketError(f"Нижня межа {name} більша за верхню.")
+
+    @property
+    def active(self) -> bool:
+        return any(
+            value is not None
+            for value in (self.min_rating, self.max_rating, self.min_reviews, self.max_reviews)
+        )
+
+    def matches(self, offer: MarketOffer) -> bool:
+        # Sellers without reviews have no stars; they count as rating 0.
+        rating = offer.rating or 0
+        if self.min_rating is not None and rating < self.min_rating:
+            return False
+        if self.max_rating is not None and rating > self.max_rating:
+            return False
+        if self.min_reviews is not None and offer.reviews < self.min_reviews:
+            return False
+        if self.max_reviews is not None and offer.reviews > self.max_reviews:
+            return False
+        return True
 
 
 @dataclass(frozen=True)
@@ -84,6 +124,9 @@ class MarketAnalysis:
     category: str
     currency: str | None
     total: int
+    # Offers left after the seller filter (before removing promotion).
+    matched: int
+    filters: SellerFilter
     regular: int
     promoted: int
     online_share: float
@@ -103,7 +146,9 @@ class MarketAnalysis:
     offers: list[MarketOffer] = field(default_factory=list, repr=False)
 
 
-_cache: dict[int, MarketAnalysis] = {}
+# Category id -> (parsed page, offer form, fetch time). Filters are applied
+# to the cached page, so changing them does not hit FunPay again.
+_cache: dict[int, tuple[CategoryPage, OfferForm, float]] = {}
 
 
 def _money(value: Decimal | float) -> Decimal:
@@ -135,6 +180,21 @@ def offer_score(offer: MarketOffer) -> float:
 
     rating = (offer.rating or 0) / 5
     return rating * math.log1p(offer.reviews) + (0.5 if offer.online else 0) + (0.3 if offer.auto_delivery else 0)
+
+
+def strongest_offers(offers: list[MarketOffer], limit: int = TOP_OFFERS) -> list[MarketOffer]:
+    """Best offers by score, at most MAX_PER_SELLER from one seller."""
+
+    per_seller: Counter[str] = Counter()
+    result = []
+    for offer in sorted(offers, key=offer_score, reverse=True):
+        if per_seller[offer.seller] >= MAX_PER_SELLER:
+            continue
+        per_seller[offer.seller] += 1
+        result.append(offer)
+        if len(result) == limit:
+            break
+    return result
 
 
 def title_keywords(offers: list[MarketOffer], exclude: set[str], limit: int = 12) -> list[tuple[str, int]]:
@@ -200,28 +260,41 @@ def analyze_category(
     client: FunPayClient,
     category_id: int,
     use_cache: bool = True,
+    filters: SellerFilter | None = None,
 ) -> MarketAnalysis:
+    filters = filters or SellerFilter()
+    filters.validate()
+
     item = get_subcategory_with_game(db, category_id)
     if item is None:
         raise MarketError("Підкатегорію не знайдено.", 404)
     if item.subcategory.kind != CATEGORY_KIND_LOTS:
         raise MarketError("Аналіз доступний лише для категорій лотів, не для валюти.")
 
-    cached = _cache.get(category_id)
-    if use_cache and cached and time.time() - cached.fetched_at < CACHE_SECONDS:
-        return cached
-
     node_id = item.subcategory.funpay_id
-    page = parse_category_page(client.get_category_page(node_id))
-    form = client.get_offer_form(node_id)
+    cached = _cache.get(category_id)
+    if use_cache and cached and time.time() - cached[2] < CACHE_SECONDS:
+        page, form, fetched_at = cached
+    else:
+        page = parse_category_page(client.get_category_page(node_id))
+        form = client.get_offer_form(node_id)
+        fetched_at = time.time()
+        _cache[category_id] = (page, form, fetched_at)
 
-    offers = [offer for offer in page.offers if offer.price is not None]
-    if not offers:
+    priced = [offer for offer in page.offers if offer.price is not None]
+    if not priced:
         raise MarketError("У цій категорії зараз немає лотів інших продавців.", 404)
+
+    offers = [offer for offer in priced if filters.matches(offer)]
+    if not offers:
+        raise MarketError(
+            f"Жоден із {len(priced)} лотів не підходить під фільтр продавців. Розшир діапазон.",
+            404,
+        )
 
     # Paid promotion is shown first regardless of quality; keep it out.
     regular = [offer for offer in offers if not offer.promoted] or offers
-    top = sorted(regular, key=offer_score, reverse=True)[:TOP_OFFERS]
+    top = strongest_offers(regular)
 
     exclude = {word.casefold() for word in WORD_RE.findall(f"{item.game.name} {item.subcategory.name}")}
     param_ids = sorted({key for offer in top for key in offer.params})
@@ -246,9 +319,11 @@ def analyze_category(
         game=item.game.name + (f" ({item.game.region})" if item.game.region else ""),
         category=item.subcategory.name,
         currency=next((offer.currency for offer in offers if offer.currency), None) or form.currency,
-        total=len(offers),
+        total=len(priced),
+        matched=len(offers),
+        filters=filters,
         regular=len(regular),
-        promoted=len(offers) - len(regular),
+        promoted=sum(offer.promoted for offer in offers),
         online_share=sum(offer.online for offer in regular) / len(regular),
         auto_share=sum(offer.auto_delivery for offer in regular) / len(regular),
         top_auto_share=sum(offer.auto_delivery for offer in top) / len(top),
@@ -261,10 +336,9 @@ def analyze_category(
         keywords=title_keywords(top, exclude),
         params=params,
         top_offers=top,
-        fetched_at=time.time(),
+        fetched_at=fetched_at,
         offers=regular,
     )
-    _cache[category_id] = analysis
     return analysis
 
 

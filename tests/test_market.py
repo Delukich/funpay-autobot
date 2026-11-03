@@ -17,8 +17,9 @@ from app.services.market import (
 from tests.test_funpay_offers import FORM_44
 
 
-def offer_row(offer_id, title, price, seller="Seller", rating=5, reviews=10,
+def offer_row(offer_id, title, price, seller=None, rating=5, reviews=10,
               online=True, auto=False, promoted=False, **params):
+    seller = seller or f"Seller{offer_id}"
     attrs = "".join(f' data-f-{key}="{value}"' for key, value in params.items())
     return f"""
 <a href="https://funpay.com/uk/lots/offer?id={offer_id}" class="tc-item{' offer-promo offer-promoted' if promoted else ''}"
@@ -57,7 +58,7 @@ def test_parse_category_page():
     assert first.title == "🔥 Аккаунт 90 уровень, Заклинатель"
     assert first.price == Decimal("40.5")
     assert first.currency == "€"
-    assert first.seller == "Seller"
+    assert first.seller == "Seller1"
     assert first.rating == 5
     assert first.reviews == 900
     assert first.online and first.auto_delivery and not first.promoted
@@ -227,3 +228,99 @@ def test_market_category_setting(client, catalog):
     assert client.put(
         "/api/settings/market-category", json={"category_id": catalog["game"]}
     ).status_code == 422
+
+
+def test_seller_filter_matches_and_validates():
+    from app.services.market import MarketError, SellerFilter
+
+    page = parse_category_page(PAGE)
+    no_reviews = page.offers[0].__class__(offer_id=9, url="u", rating=None, reviews=0)
+
+    assert SellerFilter().active is False
+    assert SellerFilter(min_rating=0).matches(no_reviews) is True
+    assert SellerFilter(min_rating=1).matches(no_reviews) is False
+
+    selected = SellerFilter(min_reviews=50, max_reviews=500)
+    assert [o.offer_id for o in page.offers if selected.matches(o)] == [2, 4]
+
+    with pytest.raises(MarketError, match="рейтингу"):
+        SellerFilter(min_rating=5, max_rating=3).validate()
+    with pytest.raises(MarketError, match="відгуків"):
+        SellerFilter(min_reviews=10, max_reviews=1).validate()
+
+
+def test_analysis_with_seller_filter_uses_cached_page(api_session_factory, aion_category):
+    from app.services.market import SellerFilter
+
+    client = FakeClient()
+    with api_session_factory() as db:
+        full = analyze_category(db, client, aion_category)
+        filtered = analyze_category(
+            db, client, aion_category, filters=SellerFilter(min_reviews=50, max_reviews=500)
+        )
+
+    assert client.page_requests == 1  # the filter reuses the cached page
+    assert full.matched == 5
+    assert filtered.total == 5
+    assert filtered.matched == 2
+    assert {o.offer_id for o in filtered.top_offers} == {2, 4}
+    assert filtered.prices.min == Decimal("20.00")
+    assert filtered.prices.max == Decimal("22.00")
+
+    product = Product(name="X")
+    # Comparable prices also come only from the filtered sellers: 20 and 22.
+    assert suggest_listing(filtered, product, {"level": "63"}).comparable is None
+    assert suggest_listing(full, product, {"level": "63"}).price == Decimal("20.00")
+
+
+def test_market_api_filters(client, aion_category, monkeypatch):
+    monkeypatch.setattr(market_api.settings, "FUNPAY_GOLDEN_KEY", "key")
+
+    class Factory(FakeClient):
+        def __init__(self, key):
+            super().__init__()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr(market_api, "FunPayClient", Factory)
+    url = f"/api/market/{aion_category}/analysis"
+
+    body = client.get(url, params={"min_reviews": 50, "max_reviews": 500}).json()
+    assert body["matched"] == 2
+    assert body["filters"] == {"min_rating": None, "max_rating": None, "min_reviews": 50, "max_reviews": 500}
+
+    assert client.get(url, params={"min_rating": 4, "max_rating": 2}).status_code == 422
+    assert client.get(url, params={"max_rating": 6}).status_code == 422
+
+    nobody = client.get(url, params={"min_reviews": 100000})
+    assert nobody.status_code == 404
+    assert "Розшир діапазон" in nobody.json()["detail"]
+
+    product = client.post("/api/products", json={"name": "Мій акаунт"}).json()
+    suggestion = client.post(
+        f"/api/market/{aion_category}/suggest",
+        json={
+            "product_id": product["id"],
+            "params": {"level": "63"},
+            "filters": {"min_reviews": 0, "max_reviews": 100},
+        },
+    ).json()
+    # Sellers with 5 and 50 reviews → comparable prices 18 and 22 (fewer than 3).
+    assert suggestion["comparable"] is None
+
+
+def test_strongest_offers_are_limited_per_seller():
+    from app.integrations.funpay.market import MarketOffer
+    from app.services.market import MAX_PER_SELLER, strongest_offers
+
+    shop = [MarketOffer(offer_id=i, url="u", seller="BigShop", rating=5, reviews=100000) for i in range(5)]
+    small = [MarketOffer(offer_id=10 + i, url="u", seller=f"S{i}", rating=5, reviews=10) for i in range(3)]
+
+    top = strongest_offers(shop + small, limit=4)
+
+    assert [o.seller for o in top].count("BigShop") == MAX_PER_SELLER
+    assert len(top) == 4

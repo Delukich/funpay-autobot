@@ -23,6 +23,31 @@
         <ul class="category-picker-results" hidden></ul>
       </div>
     </div>
+    <fieldset class="span-all">
+      <legend>Продавці, лоти яких аналізувати</legend>
+      <div class="form-grid filter-grid">
+        <div class="field">
+          <label for="min-rating">Рейтинг від, ★</label>
+          <input id="min-rating" type="number" min="0" max="5" step="1" placeholder="0" />
+        </div>
+        <div class="field">
+          <label for="max-rating">Рейтинг до, ★</label>
+          <input id="max-rating" type="number" min="0" max="5" step="1" placeholder="5" />
+        </div>
+        <div class="field">
+          <label for="min-reviews">Відгуків від</label>
+          <input id="min-reviews" type="number" min="0" step="1" placeholder="0" />
+        </div>
+        <div class="field">
+          <label for="max-reviews">Відгуків до</label>
+          <input id="max-reviews" type="number" min="0" step="1" placeholder="без обмежень" />
+        </div>
+      </div>
+      <p class="field-hint">
+        Порожнє поле — без обмеження. Продавці без відгуків мають рейтинг 0.
+        Фільтр застосовується до цін, найсильніших лотів і ціни за схожими лотами.
+      </p>
+    </fieldset>
     <div class="actions">
       <button id="analyze-button" class="btn-primary" type="button">Проаналізувати</button>
       <button id="refresh-button" type="button">Оновити дані з FunPay</button>
@@ -132,6 +157,31 @@
   let suggestion = null;
 
   const percent = (share) => `${Math.round(share * 100)}%`;
+  const FILTER_FIELDS = {
+    min_rating: "min-rating",
+    max_rating: "max-rating",
+    min_reviews: "min-reviews",
+    max_reviews: "max-reviews",
+  };
+
+  // Seller filter from the form; empty fields are left out (no limit).
+  function sellerFilters() {
+    const filters = {};
+    for (const [name, id] of Object.entries(FILTER_FIELDS)) {
+      const value = document.getElementById(id).value.trim();
+      if (value !== "") filters[name] = Number(value);
+    }
+    return filters;
+  }
+
+  function filterText(filters) {
+    const range = (low, high, unit) =>
+      low === null && high === null ? null : `${low ?? 0}–${high ?? "∞"}${unit}`;
+    return [
+      range(filters.min_rating, filters.max_rating, "★"),
+      range(filters.min_reviews, filters.max_reviews, " відгуків"),
+    ].filter(Boolean).join(", ");
+  }
 
   function stat(label, value) {
     return el("div", { className: "stat" }, el("span", { className: "muted" }, label), el("strong", {}, value));
@@ -142,7 +192,12 @@
     document.getElementById("analysis-heading").textContent = `2. Огляд ринку: ${data.game} → ${data.category}`;
 
     document.getElementById("analysis-summary").replaceChildren(
-      stat("Лотів", `${data.regular}${data.promoted ? ` (+${data.promoted} реклама)` : ""}`),
+      stat(
+        "Лотів",
+        data.matched === data.total
+          ? `${data.regular}${data.promoted ? ` (+${data.promoted} реклама)` : ""}`
+          : `${data.matched} з ${data.total}`,
+      ),
       stat("Мінімальна ціна", formatMoney(data.prices.min, currency)),
       stat("Нижня чверть", formatMoney(data.prices.p25, currency)),
       stat("Медіана", formatMoney(data.prices.median, currency)),
@@ -220,17 +275,33 @@
       setMessage(categoryMessage, "Спочатку обери категорію.", "error");
       return;
     }
+    const filters = sellerFilters();
+    const params = new URLSearchParams(Object.entries(filters).map(([k, v]) => [k, String(v)]));
+    if (refresh) params.set("refresh", "true");
+
     setMessage(categoryMessage, "Переглядаємо лоти на FunPay...");
     try {
-      analysis = await requestJson(`/api/market/${picker.value}/analysis${refresh ? "?refresh=true" : ""}`);
+      analysis = await requestJson(`/api/market/${picker.value}/analysis?${params}`);
       renderAnalysis(analysis);
-      setMessage(categoryMessage, `Проаналізовано лотів: ${analysis.total}.`, "success");
+      const applied = filterText(analysis.filters);
+      setMessage(
+        categoryMessage,
+        applied
+          ? `Під фільтр (${applied}) підходить ${analysis.matched} з ${analysis.total} лотів.`
+          : `Проаналізовано лотів: ${analysis.total}.`,
+        "success",
+      );
     } catch (error) {
       setMessage(categoryMessage, error.message, "error");
     }
   }
 
   document.getElementById("analyze-button").addEventListener("click", () => analyze());
+  for (const id of Object.values(FILTER_FIELDS)) {
+    document.getElementById(id).addEventListener("keydown", (event) => {
+      if (event.key === "Enter") analyze();
+    });
+  }
   document.getElementById("refresh-button").addEventListener("click", () => analyze(true));
   document.getElementById("save-default-button").addEventListener("click", async () => {
     try {
@@ -258,6 +329,7 @@
           params,
           price_strategy: document.getElementById("price-strategy").value,
           auto_delivery: Boolean(autoDelivery),
+          filters: analysis.filters,
         },
       });
       document.getElementById("s-title").value = suggestion.title;
