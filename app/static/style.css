@@ -460,6 +460,34 @@ button:disabled {
     min-width: 200px;
 }
 
+.manual-fields {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.manual-row {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid #303847;
+}
+
+.manual-value {
+    margin: 0;
+    font: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 850px) {
+    .manual-row {
+        grid-template-columns: 1fr;
+    }
+}
+
 /* ---------- Key/value rows (settings) ---------- */
 
 .kv-row {

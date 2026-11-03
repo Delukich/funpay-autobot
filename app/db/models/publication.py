@@ -7,7 +7,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.session import Base
 
 
-PUBLICATION_ACTIVE_STATUSES = ("pending", "processing")
+# "manual" waits for the user to place the offer and confirm its ID.
+PUBLICATION_ACTIVE_STATUSES = ("pending", "processing", "manual")
+
+PUBLICATION_MODE_AUTO = "auto"
+PUBLICATION_MODE_MANUAL = "manual"
 
 # State of the linked FunPay offer as last seen on FunPay.
 OFFER_STATE_ACTIVE = "active"
@@ -24,8 +28,8 @@ class Publication(Base):
             "uq_publications_draft_active",
             "draft_id",
             unique=True,
-            postgresql_where=text("status IN ('pending', 'processing')"),
-            sqlite_where=text("status IN ('pending', 'processing')"),
+            postgresql_where=text("status IN ('pending', 'processing', 'manual')"),
+            sqlite_where=text("status IN ('pending', 'processing', 'manual')"),
         ),
     )
 
@@ -41,6 +45,10 @@ class Publication(Base):
     )
     # Publish the offer as active (visible to buyers) or inactive.
     make_active: Mapped[bool] = mapped_column(default=True)
+    # "auto": the worker publishes; "manual": the user places the offer.
+    mode: Mapped[str] = mapped_column(
+        String(10), default=PUBLICATION_MODE_AUTO, server_default=PUBLICATION_MODE_AUTO
+    )
 
     scheduled_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

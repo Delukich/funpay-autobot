@@ -29,6 +29,14 @@
     </div>
 
     <div class="field">
+      <label for="publication-mode">Спосіб</label>
+      <select id="publication-mode">
+        <option value="auto">Автоматично (worker)</option>
+        <option value="manual">Вручну: я розміщу лот сам</option>
+      </select>
+    </div>
+
+    <div class="field">
       <label for="scheduled-at">Час публікації</label>
       <input id="scheduled-at" type="datetime-local" />
       <p class="field-hint">Необов'язково: порожньо — якнайшвидше.</p>
@@ -47,6 +55,28 @@
   <p id="form-message" class="message" role="status"></p>
 </section>
 
+<section id="manual-panel" class="panel" hidden>
+  <h2 id="manual-heading">Ручне розміщення</h2>
+  <p class="muted">
+    Відкрий форму FunPay, перенеси дані, збережи лот і встав сюди його ID або
+    посилання на нього. Застосунок перевірить, що лот є серед твоїх лотів.
+  </p>
+  <p><a id="manual-form-link" href="#" target="_blank" rel="noopener noreferrer">Відкрити форму лота на FunPay</a></p>
+  <div id="manual-fields" class="manual-fields"></div>
+
+  <form id="manual-confirm-form" class="form-grid">
+    <div class="field span-all">
+      <label for="manual-offer">ID лота або посилання на нього</label>
+      <input id="manual-offer" required placeholder="https://funpay.com/lots/offerEdit?node=...&offer=..." />
+    </div>
+    <div class="actions">
+      <button class="btn-primary" type="submit">Підтвердити розміщення</button>
+      <button id="manual-close" type="button">Закрити</button>
+    </div>
+  </form>
+  <p id="manual-message" class="message" role="status"></p>
+</section>
+
 <section class="panel">
   <h2>Черга та історія</h2>
 
@@ -60,6 +90,7 @@
         <option value="published">Опубліковано</option>
         <option value="failed">Помилка</option>
         <option value="cancelled">Скасовано</option>
+        <option value="manual">Чекає ручного розміщення</option>
       </select>
     </div>
     <button id="refresh-button" type="button">Оновити</button>
@@ -99,12 +130,20 @@
     published: ["Опубліковано", "badge badge-success"],
     failed: ["Помилка", "badge badge-danger"],
     cancelled: ["Скасовано", "badge"],
+    manual: ["Чекає ручного розміщення", "badge badge-warning"],
   };
 
   const form = document.getElementById("publication-form");
   const draftSelect = document.getElementById("draft-id");
   const scheduledInput = document.getElementById("scheduled-at");
   const makeActiveInput = document.getElementById("make-active");
+  const modeSelect = document.getElementById("publication-mode");
+  const manualPanel = document.getElementById("manual-panel");
+  const manualFields = document.getElementById("manual-fields");
+  const manualForm = document.getElementById("manual-confirm-form");
+  const manualOffer = document.getElementById("manual-offer");
+  const manualMessage = document.getElementById("manual-message");
+  let manualPublicationId = null;
   const statusFilter = document.getElementById("status-filter");
   const body = document.getElementById("publications-body");
   const formMessage = document.getElementById("form-message");
@@ -192,7 +231,13 @@
   function actionsCell(publication) {
     const actions = el("div", { className: "actions" });
 
-    if (publication.status === "pending") {
+    if (publication.status === "manual") {
+      const open = el("button", { type: "button", className: "btn-small btn-primary" }, "Розмістити");
+      open.addEventListener("click", () => openManualPanel(publication));
+      actions.append(open);
+    }
+
+    if (publication.status === "pending" || publication.status === "manual") {
       const cancel = el("button", { type: "button", className: "btn-small" }, "Скасувати");
       cancel.addEventListener("click", () => {
         if (!confirm(`Скасувати завдання #${publication.id}?`)) return;
@@ -225,6 +270,79 @@
 
     return el("td", {}, actions.childNodes.length ? actions : "—");
   }
+
+  function copyRow(label, value) {
+    const text = value === null || value === undefined ? "" : String(value);
+    const copy = el("button", { type: "button", className: "btn-small" }, "Копіювати");
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        copy.textContent = "Скопійовано";
+      } catch {
+        copy.textContent = "Не вдалося";
+      }
+      setTimeout(() => (copy.textContent = "Копіювати"), 1500);
+    });
+    return el(
+      "div",
+      { className: "manual-row" },
+      el("span", { className: "muted" }, label),
+      el("pre", { className: "manual-value" }, text || "—"),
+      copy,
+    );
+  }
+
+  async function openManualPanel(publication) {
+    manualPublicationId = publication.id;
+    manualPanel.hidden = false;
+    manualFields.replaceChildren();
+    setMessage(manualMessage, "Завантажуємо дані...");
+    document.getElementById("manual-heading").textContent = `Ручне розміщення — завдання #${publication.id}`;
+
+    try {
+      const data = await requestJson(`/api/publications/${publication.id}/manual-data`);
+      document.getElementById("manual-form-link").href = data.offer_form_url;
+      manualFields.append(
+        copyRow("Короткий опис (рос.)", data.title),
+        copyRow("Короткий опис (англ.)", data.title_en),
+        copyRow("Детальний опис (рос.)", data.description),
+        copyRow("Детальний опис (англ.)", data.description_en),
+        copyRow("Ціна", data.price),
+        copyRow("Наявність", data.amount),
+        copyRow("Активне", data.make_active ? "так" : "ні"),
+        ...Object.entries(data.extra_fields).map(([name, value]) => copyRow(name, value)),
+      );
+      setMessage(manualMessage, "");
+      manualPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (error) {
+      setMessage(manualMessage, error.message, "error");
+    }
+  }
+
+  manualForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    setMessage(manualMessage, "Перевіряємо лот на FunPay...");
+    try {
+      const publication = await requestJson(`/api/publications/${manualPublicationId}/confirm`, {
+        method: "POST",
+        body: { offer: manualOffer.value },
+      });
+      manualPanel.hidden = true;
+      manualForm.reset();
+      setMessage(
+        listMessage,
+        `Лот #${publication.funpay_offer_id} прив'язано до завдання #${publication.id}.`,
+        "success",
+      );
+      await Promise.all([loadDrafts(), loadPublications()]);
+    } catch (error) {
+      setMessage(manualMessage, error.message, "error");
+    }
+  });
+
+  document.getElementById("manual-close").addEventListener("click", () => {
+    manualPanel.hidden = true;
+  });
 
   // Inline form to change price, amount and activity of a published offer.
   function showOfferEditor(publication, container) {
@@ -322,7 +440,11 @@
       return;
     }
 
-    const payload = { draft_id: draftId, make_active: makeActiveInput.checked };
+    const payload = {
+      draft_id: draftId,
+      make_active: makeActiveInput.checked,
+      mode: modeSelect.value,
+    };
 
     if (scheduledInput.value) {
       const scheduledDate = new Date(scheduledInput.value);

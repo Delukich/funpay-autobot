@@ -1,10 +1,15 @@
+import re
+from datetime import datetime, timezone
+
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.db.models import ListingDraft, Publication
+from app.db.models import FunPayCategory, ListingDraft, Publication
 from app.db.models.publication import (
     OFFER_STATE_DELETED,
     PUBLICATION_ACTIVE_STATUSES,
+    PUBLICATION_MODE_AUTO,
+    PUBLICATION_MODE_MANUAL,
 )
 from app.services.drafts import get_readiness_errors
 
@@ -21,6 +26,7 @@ def create_publication(
     draft_id: int,
     scheduled_at=None,
     make_active: bool = True,
+    mode: str = PUBLICATION_MODE_AUTO,
 ) -> Publication:
     draft = db.get(ListingDraft, draft_id)
 
@@ -40,9 +46,17 @@ def create_publication(
 
     ensure_no_open_publication(db, draft.id)
 
+    manual = mode == PUBLICATION_MODE_MANUAL
+    if manual and scheduled_at is not None:
+        raise PublicationServiceError(
+            "Ручну публікацію не можна запланувати: ти розміщуєш лот сам.",
+            422,
+        )
+
     publication = Publication(
         draft_id=draft.id,
-        status="pending",
+        status="manual" if manual else "pending",
+        mode=mode,
         scheduled_at=scheduled_at,
         make_active=make_active,
     )
@@ -172,13 +186,128 @@ def cancel_publication(
 ) -> Publication:
     publication = get_publication(db, publication_id)
 
-    if publication.status != "pending":
+    if publication.status not in ("pending", "manual"):
         raise PublicationServiceError(
-            "Скасувати можна лише завдання зі статусом pending.",
+            "Скасувати можна лише завдання, що очікує виконання.",
             409,
         )
 
     publication.status = "cancelled"
+
+    try:
+        db.commit()
+        db.refresh(publication)
+        return publication
+    except Exception:
+        db.rollback()
+        raise
+
+
+def parse_offer_reference(value: str) -> int:
+    """Offer ID from "80951666" or a FunPay link with offer=/id=."""
+
+    value = value.strip()
+    if value.isdigit():
+        return int(value)
+
+    match = re.search(r"[?&](?:offer|id)=(\d+)", value)
+    if match:
+        return int(match.group(1))
+
+    raise PublicationServiceError(
+        "Вкажи ID лота або посилання на нього з FunPay.",
+        422,
+    )
+
+
+def manual_publication_data(db: Session, publication: Publication) -> dict:
+    """Everything the user needs to place the offer on FunPay by hand."""
+
+    draft = db.get(ListingDraft, publication.draft_id)
+    category = (
+        db.get(FunPayCategory, draft.funpay_subcategory_id)
+        if draft is not None and draft.funpay_subcategory_id
+        else None
+    )
+    if draft is None or category is None:
+        raise PublicationServiceError("Чернетку або її категорію не знайдено.", 404)
+
+    return {
+        "node_id": category.funpay_id,
+        "offer_form_url": f"https://funpay.com/lots/offerEdit?node={category.funpay_id}",
+        "title": draft.title,
+        "title_en": draft.title_en or draft.title,
+        "description": draft.description,
+        "description_en": draft.description_en or draft.description,
+        "price": draft.price,
+        "amount": draft.amount or 1,
+        "make_active": publication.make_active,
+        "extra_fields": draft.extra_fields or {},
+    }
+
+
+def confirm_manual_publication(
+    db: Session,
+    publication_id: int,
+    offer_reference: str,
+    find_offer=None,
+) -> Publication:
+    """Link a manually placed offer.
+
+    find_offer(node_id, offer_id) returns the own offer or None; when it is
+    given (FunPay key configured) the offer must exist on FunPay.
+    """
+
+    publication = get_publication(db, publication_id)
+
+    if publication.status != "manual":
+        raise PublicationServiceError(
+            "Підтвердити можна лише завдання ручної публікації.",
+            409,
+        )
+
+    offer_id = parse_offer_reference(offer_reference)
+    data = manual_publication_data(db, publication)
+    node_id = data["node_id"]
+
+    linked = db.scalar(
+        select(Publication.id).where(
+            Publication.funpay_offer_id == offer_id,
+            Publication.id != publication.id,
+        )
+    )
+    if linked is not None:
+        raise PublicationServiceError(
+            f"Лот #{offer_id} уже прив'язано до завдання #{linked}.",
+            409,
+        )
+
+    now = datetime.now(timezone.utc)
+    note = None
+
+    if find_offer is None:
+        note = "Ключ FunPay не налаштовано: наявність лота не перевірено."
+    else:
+        offer = find_offer(node_id, offer_id)
+        if offer is None:
+            raise PublicationServiceError(
+                f"Лота #{offer_id} немає серед твоїх лотів у цій категорії FunPay.",
+                422,
+            )
+        publication.offer_state = "active" if offer.is_active else "inactive"
+        publication.offer_price = offer.price
+        publication.offer_amount = offer.amount
+        publication.offer_checked_at = now
+
+    publication.status = "published"
+    publication.published_at = now
+    publication.funpay_offer_id = offer_id
+    publication.funpay_node_id = node_id
+    publication.external_url = f"https://funpay.com/lots/offerEdit?node={node_id}&offer={offer_id}"
+    publication.error_message = note
+
+    draft = db.get(ListingDraft, publication.draft_id)
+    draft.status = "published"
 
     try:
         db.commit()

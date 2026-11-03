@@ -20,13 +20,15 @@ from app.services.funpay_offers import (
     sync_offer_states,
     update_offer,
 )
-from app.services.funpay_publisher import PublishError
+from app.services.funpay_publisher import PublishError, funpay_errors
 from app.services.publications import (
     PublicationServiceError,
     cancel_publication,
     create_publication,
+    confirm_manual_publication,
     get_publication,
     list_publications,
+    manual_publication_data,
     retry_publication,
 )
 
@@ -50,6 +52,7 @@ PublicationStatus = Literal[
     "published",
     "failed",
     "cancelled",
+    "manual",
 ]
 
 
@@ -57,6 +60,7 @@ class PublicationCreate(BaseModel):
     draft_id: int = Field(gt=0)
     scheduled_at: datetime | None = None
     make_active: bool = True
+    mode: Literal["auto", "manual"] = "auto"
 
     @field_validator("scheduled_at")
     @classmethod
@@ -84,6 +88,7 @@ class PublicationRead(BaseModel):
     id: int
     draft_id: int
     status: PublicationStatus
+    mode: str
     make_active: bool
     scheduled_at: datetime | None
     published_at: datetime | None
@@ -142,6 +147,7 @@ def post_publication(
             draft_id=data.draft_id,
             scheduled_at=data.scheduled_at,
             make_active=data.make_active,
+            mode=data.mode,
         )
     except PublicationServiceError as error:
         handle_service_error(error)
@@ -312,3 +318,60 @@ def delete_publication_offer(
     record_offer_deleted(db, publication)
     db.refresh(publication)
     return publication
+
+
+class ManualPublicationData(BaseModel):
+    node_id: int
+    offer_form_url: str
+    title: str
+    title_en: str
+    description: str
+    description_en: str
+    price: Decimal | None
+    amount: int
+    make_active: bool
+    extra_fields: dict[str, str]
+
+
+class ManualConfirm(BaseModel):
+    offer: str = Field(min_length=1, max_length=500)
+
+
+@router.get("/{publication_id}/manual-data", response_model=ManualPublicationData)
+def get_manual_data(publication_id: int, db: Session = Depends(get_db)):
+    try:
+        return manual_publication_data(db, get_publication(db, publication_id))
+    except PublicationServiceError as error:
+        handle_service_error(error)
+
+
+@router.post("/{publication_id}/confirm", response_model=PublicationRead)
+def confirm_manual(
+    publication_id: int,
+    data: ManualConfirm,
+    db: Session = Depends(get_db),
+):
+    """Link an offer the user placed on FunPay by hand (checked on FunPay)."""
+
+    client = FunPayClient(settings.FUNPAY_GOLDEN_KEY) if settings.FUNPAY_GOLDEN_KEY else None
+
+    def find_offer(node_id, offer_id):
+        offers = client.get_own_offers(node_id)
+        return next((offer for offer in offers if offer.offer_id == offer_id), None)
+
+    try:
+        with funpay_errors():
+            return confirm_manual_publication(
+                db,
+                publication_id,
+                data.offer,
+                find_offer=find_offer if client else None,
+            )
+    except PublicationServiceError as error:
+        handle_service_error(error)
+    except PublishError as error:
+        db.rollback()
+        handle_publish_error(error)
+    finally:
+        if client is not None:
+            client.close()
