@@ -124,6 +124,17 @@ pytest
 
 Тести використовують SQLite у пам'яті та збережену розмітку FunPay, тож не звертаються ні до твоєї бази, ні до FunPay.
 
+## Усунення проблем
+
+**`ImportError: DLL load failed ... An Application Control policy has blocked this file`** (Windows).
+Windows App Control / Smart App Control заблокував скомпільоване розширення SQLAlchemy (`*.pyd`). Перевстанови SQLAlchemy без C-розширень — вона працюватиме на чистому Python:
+
+```bash
+DISABLE_SQLALCHEMY_CEXT=1 pip install --force-reinstall --no-deps --no-binary sqlalchemy SQLAlchemy==2.1.4
+```
+
+У PowerShell спершу задай змінну: `$env:DISABLE_SQLALCHEMY_CEXT = "1"`, потім виконай `pip install ...` без префікса.
+
 ## Структура
 
 ```
