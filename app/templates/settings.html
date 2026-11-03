@@ -34,6 +34,21 @@
 </section>
 
 <section class="panel panel-narrow">
+  <p class="eyebrow">Сповіщення</p>
+  <h2>Telegram</h2>
+  <p class="muted">
+    Повідомлення про успішні та невдалі публікації. Токен бота й ID чату
+    задаються в .env (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID).
+  </p>
+  <div class="kv-row">
+    <span>Стан</span>
+    <span id="telegram-badge" class="badge">—</span>
+  </div>
+  <p id="telegram-message" class="message" role="status"></p>
+  <button id="telegram-test" type="button">Надіслати тестове повідомлення</button>
+</section>
+
+<section class="panel panel-narrow">
   <p class="eyebrow">Розрахунки</p>
   <h2>Комісія платформи</h2>
   <p class="muted">Використовується для розрахунку прибутку товарів.</p>
@@ -201,6 +216,35 @@
     }
   });
 
+  const telegramBadge = document.getElementById("telegram-badge");
+  const telegramMessage = document.getElementById("telegram-message");
+  const telegramButton = document.getElementById("telegram-test");
+
+  async function loadTelegramStatus() {
+    try {
+      const data = await requestJson("/api/settings/telegram/status");
+      telegramBadge.textContent = data.configured ? "Налаштовано" : "Не налаштовано";
+      telegramBadge.className = data.configured ? "badge badge-success" : "badge";
+      telegramButton.disabled = !data.configured;
+    } catch (error) {
+      setMessage(telegramMessage, error.message, "error");
+    }
+  }
+
+  telegramButton.addEventListener("click", async () => {
+    telegramButton.disabled = true;
+    setMessage(telegramMessage, "Надсилаємо...");
+    try {
+      await requestJson("/api/settings/telegram/test", { method: "POST" });
+      setMessage(telegramMessage, "Повідомлення надіслано — перевір Telegram.", "success");
+    } catch (error) {
+      setMessage(telegramMessage, error.message, "error");
+    } finally {
+      telegramButton.disabled = false;
+    }
+  });
+
+  loadTelegramStatus();
   loadCommission();
   loadCatalogStats();
 </script>

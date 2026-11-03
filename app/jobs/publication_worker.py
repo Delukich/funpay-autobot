@@ -108,6 +108,7 @@ def process_due_publications(
     retry_delay_seconds: int = 60,
     delay_between_seconds: float = 0,
     sleep: Callable[[float], None] = time.sleep,
+    notify: Callable[[str], None] | None = None,
 ) -> int:
     """
     Обробляє готові до запуску завдання.
@@ -173,6 +174,7 @@ def process_due_publications(
                 publisher,
                 max_attempts,
                 retry_delay_seconds,
+                notify,
             )
 
         return len(publication_ids)
@@ -190,16 +192,20 @@ def _process_one(
     publisher: Publisher,
     max_attempts: int,
     retry_delay_seconds: int,
+    notify: Callable[[str], None] | None = None,
 ) -> None:
     publication = db.get(Publication, publication_id)
     if publication is None:
         return
+
+    draft_title = None
 
     try:
         draft = db.get(ListingDraft, publication.draft_id)
         if draft is None:
             raise PermanentPublishError("Чернетку для публікації не знайдено.")
 
+        draft_title = draft.title
         request = build_publish_request(db, draft, publication)
         result = publisher(request)
 
@@ -209,6 +215,13 @@ def _process_one(
         if publication is not None:
             _record_failure(publication, exc, max_attempts, retry_delay_seconds)
             db.commit()
+            # Only the final outcome is reported, not every retry.
+            if notify is not None and publication.status == "failed":
+                notify(
+                    f"❌ Публікація #{publication.id} не вдалася"
+                    f"{f': {draft_title}' if draft_title else ''}\n"
+                    f"{publication.error_message}"
+                )
         return
 
     publication.status = "published"
@@ -233,6 +246,15 @@ def _process_one(
     publication.error_message = " ".join(notes) or None
     draft.status = "published"
     db.commit()
+
+    if notify is not None:
+        text = (
+            f"✅ Опубліковано на FunPay: {draft.title}\n"
+            f"Лот #{result.offer_id}: {result.url}"
+        )
+        if publication.error_message:
+            text += f"\n{publication.error_message}"
+        notify(text)
 
     logger.info(
         "Publication %s: draft %s -> FunPay offer %s%s",

@@ -8,6 +8,7 @@ from app.jobs.publication_worker import (
     recover_interrupted_publications,
 )
 from app.services.funpay_publisher import make_funpay_publisher
+from app.services.notifications import notify
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,7 @@ async def publication_worker_loop() -> None:
         max_attempts=settings.PUBLICATION_MAX_ATTEMPTS,
         retry_delay_seconds=settings.PUBLICATION_RETRY_DELAY_SECONDS,
         delay_between_seconds=settings.PUBLICATION_DELAY_BETWEEN_SECONDS,
+        notify=notify,
     )
 
     recovered = await asyncio.to_thread(recover_interrupted_publications)

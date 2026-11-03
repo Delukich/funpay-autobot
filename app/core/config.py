@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     PUBLICATION_RETRY_DELAY_SECONDS: int = 60
     PUBLICATION_DELAY_BETWEEN_SECONDS: float = 5
 
+    # Optional Telegram notifications about publication results.
+    TELEGRAM_BOT_TOKEN: str | None = None
+    TELEGRAM_CHAT_ID: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

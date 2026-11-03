@@ -13,6 +13,8 @@ from app.db.session import SessionLocal
 
 from app.core.config import settings
 from app.integrations.funpay.client import FunPayClient
+from app.integrations.telegram import TelegramError
+from app.services.notifications import send_telegram, telegram_configured
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
@@ -106,3 +108,20 @@ def get_funpay_status():
             "locale": None,
             "message": "Перевірка FunPay не вдалася. Перевір ключ і доступність сервісу.",
         }
+
+
+@router.get("/telegram/status")
+def get_telegram_status():
+    return {"configured": telegram_configured()}
+
+
+@router.post("/telegram/test")
+def send_telegram_test():
+    try:
+        send_telegram("FunPay AutoBot: тестове повідомлення. Сповіщення працюють.")
+    except TelegramError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from None
+    return {"sent": True}
