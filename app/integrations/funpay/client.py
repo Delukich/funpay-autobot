@@ -4,6 +4,8 @@ import json
 
 import httpx
 
+from app.integrations.funpay.offer_detail import OfferDetail, parse_offer_detail
+
 from app.integrations.funpay.offers import (
     FunPayPageError,
     OfferForm,
@@ -172,6 +174,16 @@ class FunPayClient:
         """
 
         return self._get_page(f"{self.BASE_URL}lots/{node_id}/")
+
+    def offer_detail_url(self, offer_id: int) -> str:
+        if isinstance(offer_id, bool) or not isinstance(offer_id, int) or offer_id <= 0:
+            raise ValueError("Offer ID must be a positive integer.")
+        return f"{self.BASE_URL}uk/lots/offer?id={offer_id}"
+
+    def get_offer_detail(self, offer_id: int) -> OfferDetail:
+        """Load and parse another seller's offer detail page (read-only)."""
+        html = self._get_page(self.offer_detail_url(offer_id))
+        return parse_offer_detail(html)
 
     def get_balance_page(self) -> str:
         return self._get_page(f"{self.BASE_URL}account/balance")
