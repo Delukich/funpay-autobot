@@ -1,6 +1,6 @@
 import pytest
 
-from app.api import categories as categories_api
+from app.api import deps
 from app.db.models import Publication
 from app.integrations.funpay.offers import FunPayPageError, parse_offer_form
 from tests.conftest import create_draft
@@ -109,8 +109,8 @@ class FakeFunPayClient:
 
 
 def test_offer_form_endpoint(client, catalog, monkeypatch):
-    monkeypatch.setattr(categories_api.settings, "FUNPAY_GOLDEN_KEY", "key")
-    monkeypatch.setattr(categories_api, "FunPayClient", FakeFunPayClient)
+    monkeypatch.setattr(deps.settings, "FUNPAY_GOLDEN_KEY", "key")
+    monkeypatch.setattr(deps, "FunPayClient", FakeFunPayClient)
 
     response = client.get(f"/api/categories/{catalog['active']}/offer-form")
 

@@ -1,4 +1,3 @@
-from collections.abc import Generator
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -7,7 +6,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db.models import ListingTemplate, Product
-from app.db.session import SessionLocal
+from app.db.session import get_db
 from app.services.templates import (
     PLACEHOLDERS,
     render_template,
@@ -16,13 +15,6 @@ from app.services.templates import (
 
 router = APIRouter(prefix="/api/templates", tags=["Templates"])
 
-
-def get_db() -> Generator[Session, None, None]:
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 class TemplateWrite(BaseModel):

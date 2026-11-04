@@ -27,3 +27,13 @@ SessionLocal = sessionmaker(
 
 class Base(DeclarativeBase):
     pass
+
+
+def get_db():
+    """FastAPI dependency: one database session per request."""
+
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

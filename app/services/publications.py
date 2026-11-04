@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.core.errors import ServiceError
 from app.db.models import FunPayCategory, ListingDraft, Publication
 from app.db.models.publication import (
     OFFER_STATE_DELETED,
@@ -14,11 +15,8 @@ from app.db.models.publication import (
 from app.services.drafts import get_readiness_errors
 
 
-class PublicationServiceError(Exception):
-    def __init__(self, message: str, status_code: int):
-        self.message = message
-        self.status_code = status_code
-        super().__init__(message)
+class PublicationServiceError(ServiceError):
+    pass
 
 
 def create_publication(

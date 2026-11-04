@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.api import market as market_api
+from app.api import deps
 from app.db.models import Product
 from app.integrations.funpay.market import parse_category_page
 from app.integrations.funpay.offers import parse_offer_form
@@ -188,7 +188,7 @@ def test_suggestion_price_strategies(api_session_factory, aion_category):
 
 
 def test_market_api(client, aion_category, monkeypatch):
-    monkeypatch.setattr(market_api.settings, "FUNPAY_GOLDEN_KEY", "key")
+    monkeypatch.setattr(deps.settings, "FUNPAY_GOLDEN_KEY", "key")
 
     class Factory(FakeClient):
         def __init__(self, key):
@@ -200,7 +200,7 @@ def test_market_api(client, aion_category, monkeypatch):
         def __exit__(self, *args):
             pass
 
-    monkeypatch.setattr(market_api, "FunPayClient", Factory)
+    monkeypatch.setattr(deps, "FunPayClient", Factory)
 
     analysis = client.get(f"/api/market/{aion_category}/analysis")
     assert analysis.status_code == 200, analysis.text
@@ -274,7 +274,7 @@ def test_analysis_with_seller_filter_uses_cached_page(api_session_factory, aion_
 
 
 def test_market_api_filters(client, aion_category, monkeypatch):
-    monkeypatch.setattr(market_api.settings, "FUNPAY_GOLDEN_KEY", "key")
+    monkeypatch.setattr(deps.settings, "FUNPAY_GOLDEN_KEY", "key")
 
     class Factory(FakeClient):
         def __init__(self, key):
@@ -286,7 +286,7 @@ def test_market_api_filters(client, aion_category, monkeypatch):
         def __exit__(self, *args):
             pass
 
-    monkeypatch.setattr(market_api, "FunPayClient", Factory)
+    monkeypatch.setattr(deps, "FunPayClient", Factory)
     url = f"/api/market/{aion_category}/analysis"
 
     body = client.get(url, params={"min_reviews": 50, "max_reviews": 500}).json()

@@ -18,16 +18,16 @@ from decimal import Decimal
 
 import httpx
 
+from app.core.errors import ServiceError
 from app.integrations.funpay.client import FunPayClient
 from app.integrations.funpay.offers import FunPayPageError, OfferForm, OwnOffer
 
 
-class PublishError(Exception):
-    retryable = False
+class PublishError(ServiceError):
+    """FunPay refused or failed an operation; the API answers 502."""
 
-    def __init__(self, message: str):
-        self.message = message
-        super().__init__(message)
+    status_code = 502
+    retryable = False
 
 
 class PermanentPublishError(PublishError):

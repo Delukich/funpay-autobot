@@ -1,17 +1,14 @@
-from collections.abc import Generator
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.api.deps import funpay_client, funpay_configured
 from app.db.models.publication import OFFER_STATE_DELETED
-from app.db.session import SessionLocal
-from app.integrations.funpay.client import FunPayClient
+from app.db.session import get_db
 from app.services.funpay_offers import (
     OfferChanges,
     delete_offer,
@@ -20,9 +17,8 @@ from app.services.funpay_offers import (
     sync_offer_states,
     update_offer,
 )
-from app.services.funpay_publisher import PublishError, funpay_errors
+from app.services.funpay_publisher import funpay_errors
 from app.services.publications import (
-    PublicationServiceError,
     cancel_publication,
     create_publication,
     confirm_manual_publication,
@@ -37,13 +33,6 @@ router = APIRouter(
     tags=["Publications"],
 )
 
-
-def get_db() -> Generator[Session, None, None]:
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 PublicationStatus = Literal[
@@ -107,20 +96,6 @@ class PublicationRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-def handle_service_error(error: PublicationServiceError) -> None:
-    raise HTTPException(
-        status_code=error.status_code,
-        detail=error.message,
-    ) from None
-
-
-def handle_database_error() -> None:
-    raise HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail="Не вдалося виконати операцію з публікацією.",
-    ) from None
-
-
 @router.get("", response_model=list[PublicationRead])
 def get_publications(
     publication_status: PublicationStatus | None = Query(
@@ -141,19 +116,13 @@ def post_publication(
     data: PublicationCreate,
     db: Session = Depends(get_db),
 ):
-    try:
-        return create_publication(
-            db,
-            draft_id=data.draft_id,
-            scheduled_at=data.scheduled_at,
-            make_active=data.make_active,
-            mode=data.mode,
-        )
-    except PublicationServiceError as error:
-        handle_service_error(error)
-    except SQLAlchemyError:
-        db.rollback()
-        handle_database_error()
+    return create_publication(
+        db,
+        draft_id=data.draft_id,
+        scheduled_at=data.scheduled_at,
+        make_active=data.make_active,
+        mode=data.mode,
+    )
 
 
 @router.get("/{publication_id}", response_model=PublicationRead)
@@ -161,10 +130,7 @@ def get_publication_by_id(
     publication_id: int,
     db: Session = Depends(get_db),
 ):
-    try:
-        return get_publication(db, publication_id)
-    except PublicationServiceError as error:
-        handle_service_error(error)
+    return get_publication(db, publication_id)
 
 
 @router.patch(
@@ -175,13 +141,7 @@ def cancel_publication_by_id(
     publication_id: int,
     db: Session = Depends(get_db),
 ):
-    try:
-        return cancel_publication(db, publication_id)
-    except PublicationServiceError as error:
-        handle_service_error(error)
-    except SQLAlchemyError:
-        db.rollback()
-        handle_database_error()
+    return cancel_publication(db, publication_id)
 
 
 @router.post(
@@ -192,13 +152,7 @@ def retry_publication_by_id(
     publication_id: int,
     db: Session = Depends(get_db),
 ):
-    try:
-        return retry_publication(db, publication_id)
-    except PublicationServiceError as error:
-        handle_service_error(error)
-    except SQLAlchemyError:
-        db.rollback()
-        handle_database_error()
+    return retry_publication(db, publication_id)
 
 
 class OfferUpdate(BaseModel):
@@ -214,20 +168,8 @@ class OfferSyncRead(BaseModel):
     missing: int
 
 
-def funpay_client() -> FunPayClient:
-    if not settings.FUNPAY_GOLDEN_KEY:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Ключ FunPay не налаштовано в .env.",
-        )
-    return FunPayClient(settings.FUNPAY_GOLDEN_KEY)
-
-
 def get_published_offer(db: Session, publication_id: int):
-    try:
-        publication = get_publication(db, publication_id)
-    except PublicationServiceError as error:
-        handle_service_error(error)
+    publication = get_publication(db, publication_id)
 
     if (
         publication.status != "published"
@@ -248,23 +190,12 @@ def get_published_offer(db: Session, publication_id: int):
     return publication
 
 
-def handle_publish_error(error: PublishError) -> None:
-    raise HTTPException(
-        status_code=status.HTTP_502_BAD_GATEWAY,
-        detail=error.message,
-    ) from None
-
-
 @router.post("/sync-offers", response_model=OfferSyncRead)
 def sync_offers(db: Session = Depends(get_db)):
     """Check on FunPay which published offers are active, inactive or gone."""
 
-    try:
-        with funpay_client() as client:
-            return sync_offer_states(db, client)
-    except PublishError as error:
-        db.rollback()
-        handle_publish_error(error)
+    with funpay_client() as client:
+        return sync_offer_states(db, client)
 
 
 @router.patch("/{publication_id}/offer", response_model=PublicationRead)
@@ -284,16 +215,13 @@ def update_publication_offer(
 
     publication = get_published_offer(db, publication_id)
 
-    try:
-        with funpay_client() as client:
-            offer = update_offer(
-                client,
-                publication.funpay_node_id,
-                publication.funpay_offer_id,
-                changes,
-            )
-    except PublishError as error:
-        handle_publish_error(error)
+    with funpay_client() as client:
+        offer = update_offer(
+            client,
+            publication.funpay_node_id,
+            publication.funpay_offer_id,
+            changes,
+        )
 
     record_offer_update(db, publication, offer, changes)
     db.refresh(publication)
@@ -309,11 +237,8 @@ def delete_publication_offer(
 
     publication = get_published_offer(db, publication_id)
 
-    try:
-        with funpay_client() as client:
-            delete_offer(client, publication.funpay_node_id, publication.funpay_offer_id)
-    except PublishError as error:
-        handle_publish_error(error)
+    with funpay_client() as client:
+        delete_offer(client, publication.funpay_node_id, publication.funpay_offer_id)
 
     record_offer_deleted(db, publication)
     db.refresh(publication)
@@ -340,10 +265,7 @@ class ManualConfirm(BaseModel):
 
 @router.get("/{publication_id}/manual-data", response_model=ManualPublicationData)
 def get_manual_data(publication_id: int, db: Session = Depends(get_db)):
-    try:
-        return manual_publication_data(db, get_publication(db, publication_id))
-    except PublicationServiceError as error:
-        handle_service_error(error)
+    return manual_publication_data(db, get_publication(db, publication_id))
 
 
 @router.post("/{publication_id}/confirm", response_model=PublicationRead)
@@ -354,25 +276,13 @@ def confirm_manual(
 ):
     """Link an offer the user placed on FunPay by hand (checked on FunPay)."""
 
-    client = FunPayClient(settings.FUNPAY_GOLDEN_KEY) if settings.FUNPAY_GOLDEN_KEY else None
+    if not funpay_configured():
+        return confirm_manual_publication(db, publication_id, data.offer)
 
-    def find_offer(node_id, offer_id):
-        offers = client.get_own_offers(node_id)
-        return next((offer for offer in offers if offer.offer_id == offer_id), None)
+    with funpay_client() as client, funpay_errors():
 
-    try:
-        with funpay_errors():
-            return confirm_manual_publication(
-                db,
-                publication_id,
-                data.offer,
-                find_offer=find_offer if client else None,
-            )
-    except PublicationServiceError as error:
-        handle_service_error(error)
-    except PublishError as error:
-        db.rollback()
-        handle_publish_error(error)
-    finally:
-        if client is not None:
-            client.close()
+        def find_offer(node_id, offer_id):
+            offers = client.get_own_offers(node_id)
+            return next((offer for offer in offers if offer.offer_id == offer_id), None)
+
+        return confirm_manual_publication(db, publication_id, data.offer, find_offer=find_offer)

@@ -1,5 +1,4 @@
 import logging
-from collections.abc import Generator
 from decimal import Decimal
 from typing import Literal
 
@@ -7,14 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.api.deps import funpay_client
 from app.db.models import Product
-from app.db.session import SessionLocal
-from app.integrations.funpay.client import FunPayClient
-from app.services.funpay_publisher import PublishError, funpay_errors
+from app.db.session import get_db
+from app.services.funpay_publisher import funpay_errors
 from app.services.market import (
     MarketAnalysis,
-    MarketError,
     SellerFilter,
     analyze_category,
     suggest_listing,
@@ -24,13 +21,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/market", tags=["Market"])
 
-
-def get_db() -> Generator[Session, None, None]:
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 class PriceStatsRead(BaseModel):
@@ -127,21 +117,8 @@ def load_analysis(
     refresh: bool = False,
     filters: SellerFilter | None = None,
 ) -> MarketAnalysis:
-    if not settings.FUNPAY_GOLDEN_KEY:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Ключ FunPay не налаштовано в .env.",
-        )
-
-    try:
-        with FunPayClient(settings.FUNPAY_GOLDEN_KEY) as client, funpay_errors():
-            return analyze_category(
-                db, client, category_id, use_cache=not refresh, filters=filters
-            )
-    except MarketError as error:
-        raise HTTPException(status_code=error.status_code, detail=error.message) from None
-    except PublishError as error:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=error.message) from None
+    with funpay_client() as client, funpay_errors():
+        return analyze_category(db, client, category_id, use_cache=not refresh, filters=filters)
 
 
 @router.get("/{category_id}/analysis", response_model=MarketAnalysisRead)

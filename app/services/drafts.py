@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from app.core.errors import ServiceError
 from app.db.models import ListingDraft, Product
 from app.services.funpay_categories import require_active_subcategory
 
@@ -9,12 +10,14 @@ from app.services.funpay_categories import require_active_subcategory
 TITLE_MAX_LENGTH = 200
 
 
-class DraftValidationError(Exception):
+class DraftValidationError(ServiceError):
     """Draft cannot be saved or marked as ready; `errors` lists reasons."""
+
+    status_code = 422
 
     def __init__(self, errors: list[str]):
         self.errors = errors
-        super().__init__("; ".join(errors))
+        super().__init__(" ".join(errors))
 
 
 def draft_defaults_from_product(product: Product) -> dict:

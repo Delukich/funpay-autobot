@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.api import publications as publications_api
+from app.api import deps
 from app.integrations.funpay.offers import OwnOffer
 from app.services.publications import PublicationServiceError, parse_offer_reference
 from tests.conftest import create_draft
@@ -35,14 +35,17 @@ class FakeFunPay:
         self.node_id = node_id
         return self.offers
 
-    def close(self):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
         pass
 
 
 @pytest.fixture
 def funpay(monkeypatch):
-    monkeypatch.setattr(publications_api.settings, "FUNPAY_GOLDEN_KEY", "key")
-    monkeypatch.setattr(publications_api, "FunPayClient", FakeFunPay)
+    monkeypatch.setattr(deps.settings, "FUNPAY_GOLDEN_KEY", "key")
+    monkeypatch.setattr(deps, "FunPayClient", FakeFunPay)
     FakeFunPay.offers = []
     return FakeFunPay
 
@@ -124,7 +127,7 @@ def test_confirm_checks_offer_on_funpay(client, manual_task, ready_draft, funpay
 
 
 def test_confirm_without_key_is_marked_unverified(client, manual_task, monkeypatch):
-    monkeypatch.setattr(publications_api.settings, "FUNPAY_GOLDEN_KEY", None)
+    monkeypatch.setattr(deps.settings, "FUNPAY_GOLDEN_KEY", None)
 
     response = client.post(f"/api/publications/{manual_task['id']}/confirm", json={"offer": "5"})
 

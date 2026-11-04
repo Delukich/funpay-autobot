@@ -1,5 +1,4 @@
 
-from collections.abc import Generator
 from decimal import Decimal
 from typing import Literal
 
@@ -12,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.schemas import SubcategoryResponse, serialize_subcategory
 from app.db.models import ListingDraft, ListingTemplate, Product, Publication
 from app.db.models.publication import PUBLICATION_ACTIVE_STATUSES
-from app.db.session import SessionLocal
+from app.db.session import get_db
 from app.services.drafts import (
     TITLE_MAX_LENGTH,
     DraftValidationError,
@@ -26,13 +25,6 @@ from app.services.templates import render_template
 
 router = APIRouter(prefix="/api/drafts", tags=["Drafts"])
 
-
-def get_db() -> Generator[Session, None, None]:
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 def strip_required_text(value):

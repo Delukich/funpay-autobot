@@ -1,5 +1,4 @@
 
-from collections.abc import Generator
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -10,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import SubcategoryResponse, serialize_subcategory
 from app.db.models import AppSettings, ListingDraft, Product
-from app.db.session import SessionLocal
+from app.db.session import get_db
 from app.services.funpay_categories import (
     get_subcategory_with_game,
     require_active_subcategory,
@@ -19,13 +18,6 @@ from app.services.profit import calculate_profit
 
 router = APIRouter(prefix="/api/products", tags=["Products"])
 
-
-def get_db() -> Generator[Session, None, None]:
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 class ProductCreate(BaseModel):
@@ -48,6 +40,11 @@ class ProductRead(ProductCreate):
 
     model_config = ConfigDict(from_attributes=True)
 
+
+
+def current_commission(db: Session) -> Decimal:
+    app_settings = db.get(AppSettings, 1)
+    return app_settings.commission_percent if app_settings is not None else Decimal("0.00")
 
 
 def check_product_category(
@@ -110,12 +107,7 @@ def list_products(
     is_active: bool | None = None,
     db: Session = Depends(get_db),
 ):
-    settings = db.get(AppSettings, 1)
-    commission_percent = (
-        settings.commission_percent
-        if settings is not None
-        else Decimal("0.00")
-    )
+    commission_percent = current_commission(db)
 
     statement = select(Product)
 
@@ -150,12 +142,7 @@ def create_product(
     try:
         db.commit()
         db.refresh(product)
-        settings = db.get(AppSettings, 1)
-        commission_percent = (
-            settings.commission_percent
-            if settings is not None
-            else Decimal("0.00")
-        )
+        commission_percent = current_commission(db)
         return serialize_product(db, product, commission_percent)
     except SQLAlchemyError:
         db.rollback()
@@ -191,12 +178,7 @@ def update_product(
         db.commit()
         db.refresh(product)
 
-        settings = db.get(AppSettings, 1)
-        commission_percent = (
-            settings.commission_percent
-            if settings is not None
-            else Decimal("0.00")
-        )
+        commission_percent = current_commission(db)
 
         return serialize_product(db, product, commission_percent)
 
@@ -232,12 +214,7 @@ def update_product_status(
         db.commit()
         db.refresh(product)
 
-        settings = db.get(AppSettings, 1)
-        commission_percent = (
-            settings.commission_percent
-            if settings is not None
-            else Decimal("0.00")
-        )
+        commission_percent = current_commission(db)
 
         return serialize_product(db, product, commission_percent)
 

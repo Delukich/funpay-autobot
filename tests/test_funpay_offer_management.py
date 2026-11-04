@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.api import publications as publications_api
+from app.api import deps
 from app.db.models import ListingDraft, Publication
 from app.integrations.funpay.offers import OfferSaveResult, OwnOffer, parse_offer_form
 from app.services.funpay_offers import (
@@ -157,8 +157,8 @@ def fake_funpay(monkeypatch):
     def factory(key):
         return holder["client"]
 
-    monkeypatch.setattr(publications_api.settings, "FUNPAY_GOLDEN_KEY", "key")
-    monkeypatch.setattr(publications_api, "FunPayClient", factory)
+    monkeypatch.setattr(deps.settings, "FUNPAY_GOLDEN_KEY", "key")
+    monkeypatch.setattr(deps, "FunPayClient", factory)
     return holder
 
 

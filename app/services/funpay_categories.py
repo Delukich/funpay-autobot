@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session, aliased
 
+from app.core.errors import ServiceError
 from app.db.models.category import (
     CATEGORY_KIND_CHIPS,
     CATEGORY_KIND_GAME,
@@ -24,11 +25,8 @@ SYNC_LOCK_KEY = 0x46504341  # "FPCA"
 MIN_CATALOG_SHARE = 0.5
 
 
-class CategorySyncError(Exception):
-    def __init__(self, message: str, status_code: int):
-        self.message = message
-        self.status_code = status_code
-        super().__init__(message)
+class CategorySyncError(ServiceError):
+    pass
 
 
 @dataclass(frozen=True)

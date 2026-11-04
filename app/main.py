@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -16,6 +17,7 @@ from app.api.publications import router as publications_router
 from app.api.settings import router as settings_router
 from app.api.templates import router as templates_router
 from app.core.config import settings
+from app.core.errors import ServiceError
 from app.jobs.runner import publication_worker_loop
 
 # Uvicorn configures only its own loggers; show the application's INFO
@@ -54,6 +56,20 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+@app.exception_handler(ServiceError)
+async def service_error_handler(request: Request, error: ServiceError):
+    return JSONResponse(status_code=error.status_code, content={"detail": error.message})
+
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error_handler(request: Request, error: SQLAlchemyError):
+    logging.getLogger("app.db").exception("Database error", exc_info=error)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Помилка бази даних. Спробуй ще раз."},
+    )
+
 
 app.include_router(products_router)
 app.include_router(categories_router)

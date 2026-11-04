@@ -16,6 +16,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy.orm import Session
 
+from app.core.errors import ServiceError
 from app.db.models import Product
 from app.db.models.category import CATEGORY_KIND_LOTS
 from app.integrations.funpay.client import FunPayClient
@@ -47,11 +48,8 @@ STOP_WORDS = {
 SPECIAL_FORM_FIELDS = {"server": "server_id", "side": "side_id"}
 
 
-class MarketError(Exception):
-    def __init__(self, message: str, status_code: int = 422):
-        self.message = message
-        self.status_code = status_code
-        super().__init__(message)
+class MarketError(ServiceError):
+    status_code = 422
 
 
 @dataclass(frozen=True)

@@ -1,15 +1,13 @@
 
-from collections.abc import Generator
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db.models import AppSettings
-from app.db.session import SessionLocal
+from app.db.session import get_db
 
 from app.core.config import settings
 from app.integrations.funpay.client import FunPayClient
@@ -23,13 +21,6 @@ from app.services.funpay_categories import (
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
-
-def get_db() -> Generator[Session, None, None]:
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 class CommissionUpdate(BaseModel):
