@@ -24,6 +24,8 @@
     --danger-border: #7f3a43;
     --warning: #e9c782;
     --warning-bg: #302b20;
+    /* Single-series chart color, validated for the dark surface. */
+    --chart-bar: #3987e5;
 
     --radius: 8px;
     --radius-large: 12px;
@@ -552,6 +554,67 @@ button:disabled {
 .panel h3 {
     margin: 20px 0 10px;
     font-size: 16px;
+}
+
+/* ---------- Overview ---------- */
+
+.overview-actions {
+    margin-bottom: 8px;
+}
+
+.bar-chart {
+    display: grid;
+    grid-template-columns: repeat(14, minmax(0, 1fr));
+    align-items: end;
+    gap: 6px;
+    height: 180px;
+    margin: 12px 0 16px;
+    padding-bottom: 22px;
+    border-bottom: 1px solid var(--border);
+}
+
+.bar-slot {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    height: 100%;
+    cursor: default;
+}
+
+.bar-slot:hover,
+.bar-slot:focus-visible {
+    background: rgb(255 255 255 / 4%);
+    outline: none;
+}
+
+.bar {
+    width: 100%;
+    background: var(--chart-bar);
+    border-radius: 4px 4px 0 0;
+}
+
+.bar-label {
+    position: absolute;
+    bottom: -20px;
+    left: 50%;
+    color: var(--text-subtle);
+    font-size: 11px;
+    white-space: nowrap;
+    transform: translateX(-50%);
+}
+
+@media (max-width: 850px) {
+    .bar-label {
+        display: none;
+    }
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
 }
 
 /* ---------- Key/value rows (settings) ---------- */

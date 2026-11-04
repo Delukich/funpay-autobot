@@ -172,3 +172,14 @@ class FunPayClient:
         """
 
         return self._get_page(f"{self.BASE_URL}lots/{node_id}/")
+
+    def get_balance_page(self) -> str:
+        return self._get_page(f"{self.BASE_URL}account/balance")
+
+    def get_sales_page(self) -> str:
+        """The seller's sales list ("Мої продажі")."""
+
+        return self._get_page(f"{self.BASE_URL}orders/trade")
+
+    def get_profile_page(self, user_id: int) -> str:
+        return self._get_page(f"{self.BASE_URL}users/{user_id}/")

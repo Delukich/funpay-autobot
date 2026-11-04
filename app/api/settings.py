@@ -164,3 +164,15 @@ def update_market_filters(data: OfferFilterRead, db: Session = Depends(get_db)):
     app_settings.market_filters = data.model_dump(mode="json")
     db.commit()
     return get_market_filters(db)
+
+
+@router.get("/background")
+def get_background_status():
+    """Which background jobs run (configured in .env, read at startup)."""
+
+    return {
+        "publication_worker": settings.PUBLICATION_WORKER_ENABLED,
+        "monitor": settings.MONITOR_ENABLED,
+        "monitor_interval_minutes": settings.MONITOR_INTERVAL_MINUTES,
+        "telegram": telegram_configured(),
+    }

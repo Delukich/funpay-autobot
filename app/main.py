@@ -12,12 +12,14 @@ from fastapi.templating import Jinja2Templates
 from app.api.categories import router as categories_router
 from app.api.drafts import router as drafts_router
 from app.api.market import router as market_router
+from app.api.overview import router as overview_router
 from app.api.products import router as products_router
 from app.api.publications import router as publications_router
 from app.api.settings import router as settings_router
 from app.api.templates import router as templates_router
 from app.core.config import settings
 from app.core.errors import ServiceError
+from app.jobs.monitor import monitor_loop
 from app.jobs.runner import publication_worker_loop
 
 # Uvicorn configures only its own loggers; show the application's INFO
@@ -28,22 +30,21 @@ logging.getLogger("app").setLevel(logging.INFO)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    worker_task = None
+    tasks = []
 
     if settings.PUBLICATION_WORKER_ENABLED:
-        worker_task = asyncio.create_task(
-            publication_worker_loop(),
-            name="publication-worker",
-        )
+        tasks.append(asyncio.create_task(publication_worker_loop(), name="publication-worker"))
+    if settings.MONITOR_ENABLED:
+        tasks.append(asyncio.create_task(monitor_loop(), name="monitor"))
 
     try:
         yield
     finally:
-        if worker_task is not None:
-            worker_task.cancel()
-
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
             try:
-                await worker_task
+                await task
             except asyncio.CancelledError:
                 pass
 
@@ -78,6 +79,7 @@ app.include_router(drafts_router)
 app.include_router(publications_router)
 app.include_router(templates_router)
 app.include_router(market_router)
+app.include_router(overview_router)
 
 app.mount(
     "/static",
@@ -134,7 +136,8 @@ def market_page(request: Request):
 
 @app.get("/templates", response_class=HTMLResponse, include_in_schema=False)
 def templates_page(request: Request):
-    return render_page(request, "templates.html", "templates")
+    # Templates belong to the drafts section of the menu.
+    return render_page(request, "templates.html", "drafts")
 
 
 @app.get("/settings", response_class=HTMLResponse, include_in_schema=False)

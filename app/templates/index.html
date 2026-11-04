@@ -1,38 +1,186 @@
 {% extends "base.html" %}
 
-{% block title %}Головна{% endblock %}
-{% block eyebrow %}Панель керування{% endblock %}
+{% block title %}Огляд{% endblock %}
+{% block eyebrow %}Твій акаунт FunPay{% endblock %}
+{% block lead %}
+<p class="lead">
+  Баланс, рейтинг, стан твоїх лотів і продажі. Дані FunPay оновлюються
+  не частіше ніж раз на 3 хвилини; кнопка «Оновити» бере свіжі.
+</p>
+{% endblock %}
 
 {% block content %}
-<section class="welcome">
-  <p class="eyebrow">FunPay AutoBot</p>
-  <h2>Усе керування оголошеннями в одному місці</h2>
-  <p>
-    Додай товар, підготуй із нього чернетку з категорією FunPay і постав її в
-    чергу публікації — лот з'явиться на FunPay автоматично.
-  </p>
+<div class="actions overview-actions">
+  <button id="refresh-button" type="button">Оновити з FunPay</button>
+  <span id="updated" class="muted"></span>
+</div>
+<p id="message" class="message" role="status"></p>
+
+<section class="stat-grid" id="summary"></section>
+
+<section class="panel">
+  <h2>Продажі за 14 днів</h2>
+  <p id="sales-total" class="muted"></p>
+  <div id="sales-chart" class="bar-chart" role="img" aria-label="Сума продажів за днями"></div>
+  <div class="table-wrap">
+    <table class="table">
+      <caption class="sr-only">Продажі за днями</caption>
+      <thead><tr><th>День</th><th>Продажів</th><th>Сума</th></tr></thead>
+      <tbody id="days-body"></tbody>
+    </table>
+  </div>
 </section>
 
-<section class="quick-links">
-  <a class="quick-link" href="/products">
-    <h3>Товари</h3>
-    <p>Ціни, собівартість, прибуток і категорія FunPay за замовчуванням.</p>
-    <span class="quick-link-action">Відкрити товари →</span>
-  </a>
-  <a class="quick-link" href="/drafts">
-    <h3>Чернетки</h3>
-    <p>Тексти, ціна, категорія та поля FunPay перед публікацією.</p>
-    <span class="quick-link-action">Відкрити чернетки →</span>
-  </a>
-  <a class="quick-link" href="/publications">
-    <h3>Публікації</h3>
-    <p>Черга, статуси, посилання на лоти та повтори після помилок.</p>
-    <span class="quick-link-action">Відкрити публікації →</span>
-  </a>
-  <a class="quick-link" href="/settings">
-    <h3>Налаштування</h3>
-    <p>Підключення до FunPay і синхронізація каталогу категорій.</p>
-    <span class="quick-link-action">Відкрити налаштування →</span>
-  </a>
+<section class="panel">
+  <h2>Категорії з найбільшими продажами</h2>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Категорія</th><th>Продажів</th><th>Сума</th><th>Середній чек</th></tr></thead>
+      <tbody id="categories-body"></tbody>
+    </table>
+  </div>
 </section>
+
+<section class="panel">
+  <h2>Останні замовлення</h2>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Замовлення</th><th>Дата</th><th>Товар</th><th>Покупець</th><th>Сума</th><th>Статус</th></tr></thead>
+      <tbody id="orders-body"></tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const message = document.getElementById("message");
+  const ORDER_STATUS = {
+    paid: ["Оплачено — чекає видачі", "badge badge-warning"],
+    closed: ["Закрито", "badge badge-success"],
+    other: ["Інше", "badge"],
+  };
+
+  function stat(label, value, note) {
+    return el(
+      "div",
+      { className: "stat" },
+      el("span", { className: "muted" }, label),
+      el("strong", {}, value),
+      note ? el("span", { className: "field-hint" }, note) : null,
+    );
+  }
+
+  function emptyRow(columns, text) {
+    return el("tr", {}, el("td", { colSpan: columns }, text));
+  }
+
+  function renderChart(series, currency) {
+    const chart = document.getElementById("sales-chart");
+    const max = Math.max(...series.map((day) => Number(day.sum)), 0);
+    chart.replaceChildren(
+      ...series.map((day) => {
+        const value = Number(day.sum);
+        const label = new Date(day.date).toLocaleDateString("uk-UA", { day: "2-digit", month: "2-digit" });
+        const tip = `${label}: ${day.count} продаж(ів), ${formatMoney(day.sum, currency)}`;
+        return el(
+          "div",
+          { className: "bar-slot", title: tip, tabIndex: 0, ariaLabel: tip },
+          el("div", {
+            className: "bar",
+            style: `height: ${max ? Math.max((value / max) * 100, value ? 2 : 0) : 0}%`,
+          }),
+          el("span", { className: "bar-label" }, label),
+        );
+      }),
+    );
+  }
+
+  function render(data) {
+    const currency = data.sales_currency || "";
+    const balance = data.balances.filter((item) => Number(item.amount) > 0);
+    const offers = data.offers;
+    const queue = data.queue;
+
+    document.getElementById("summary").replaceChildren(
+      stat(
+        "Баланс",
+        (balance.length ? balance : data.balances.slice(0, 1))
+          .map((item) => formatMoney(item.amount, item.currency))
+          .join(" · ") || "—",
+      ),
+      stat(
+        "Рейтинг продавця",
+        data.profile.rating ? `${data.profile.rating} ★` : "ще немає",
+        `${data.profile.reviews} відгуків`,
+      ),
+      stat("Активні лоти", String(offers.active), `неактивні: ${offers.inactive}`),
+      stat(
+        "Зникли з FunPay",
+        String(offers.missing),
+        offers.missing ? "перевір на сторінці «Публікації»" : "усе на місці",
+      ),
+      stat("У черзі публікації", String((queue.pending || 0) + (queue.processing || 0)),
+        `помилки: ${queue.failed || 0}, вручну: ${queue.manual || 0}`),
+      stat("Продажі", String(data.sales_count), `чекають видачі: ${data.sales_paid}`),
+    );
+
+    document.getElementById("sales-total").textContent =
+      `Разом за 14 днів: ${formatMoney(data.window_sum, currency)}.`;
+    renderChart(data.series, currency);
+
+    document.getElementById("days-body").replaceChildren(
+      ...data.series.slice().reverse().filter((day) => day.count).map((day) =>
+        el("tr", {},
+          el("td", {}, formatDate(day.date).split(",")[0]),
+          el("td", {}, String(day.count)),
+          el("td", { className: "nowrap" }, formatMoney(day.sum, currency)))),
+    );
+    if (!data.series.some((day) => day.count)) {
+      document.getElementById("days-body").replaceChildren(emptyRow(3, "За 14 днів продажів не було."));
+    }
+
+    document.getElementById("categories-body").replaceChildren(
+      ...(data.categories.length
+        ? data.categories.map((row) =>
+            el("tr", {},
+              el("td", {}, row.category),
+              el("td", {}, String(row.count)),
+              el("td", { className: "nowrap" }, formatMoney(row.sum, currency)),
+              el("td", { className: "nowrap" }, formatMoney(row.average, currency))))
+        : [emptyRow(4, "Продажів ще не було.")]),
+    );
+
+    document.getElementById("orders-body").replaceChildren(
+      ...(data.recent.length
+        ? data.recent.map((order) => {
+            const [text, cls] = ORDER_STATUS[order.status] || ORDER_STATUS.other;
+            return el("tr", {},
+              el("td", {}, el("a", { href: order.url, target: "_blank", rel: "noopener noreferrer" }, `#${order.order_id}`)),
+              el("td", { className: "nowrap" }, order.sale_date ? formatDate(order.sale_date).split(",")[0] : "—"),
+              el("td", {}, order.title || order.category),
+              el("td", {}, order.buyer || "—"),
+              el("td", { className: "nowrap" }, formatMoney(order.price, order.currency)),
+              el("td", {}, el("span", { className: cls }, text)));
+          })
+        : [emptyRow(6, "Замовлень ще не було.")]),
+    );
+
+    document.getElementById("updated").textContent =
+      `Оновлено ${formatDate(data.updated_at)}${data.cached ? " (з кешу)" : ""}`;
+  }
+
+  async function load(refresh = false) {
+    setMessage(message, refresh ? "Завантажуємо з FunPay..." : "");
+    try {
+      render(await requestJson(`/api/overview${refresh ? "?refresh=true" : ""}`));
+      setMessage(message, "");
+    } catch (error) {
+      setMessage(message, error.message, "error");
+    }
+  }
+
+  document.getElementById("refresh-button").addEventListener("click", () => load(true));
+  load();
+</script>
 {% endblock %}

@@ -34,6 +34,26 @@
 </section>
 
 <section class="panel panel-narrow">
+  <p class="eyebrow">Фонові задачі</p>
+  <h2>Автоматична робота</h2>
+  <p class="muted">
+    Вмикаються в .env і діють після перезапуску застосунку.
+  </p>
+  <div class="kv-row">
+    <span>Публікація з черги (PUBLICATION_WORKER_ENABLED)</span>
+    <span id="bg-worker" class="badge">—</span>
+  </div>
+  <div class="kv-row">
+    <span>Моніторинг лотів і продажів (MONITOR_ENABLED)</span>
+    <span id="bg-monitor" class="badge">—</span>
+  </div>
+  <p class="field-hint">
+    Моніторинг перевіряє, чи не зникли твої лоти з FunPay, і повідомляє про
+    нові оплачені замовлення в Telegram.
+  </p>
+</section>
+
+<section class="panel panel-narrow">
   <p class="eyebrow">Сповіщення</p>
   <h2>Telegram</h2>
   <p class="muted">
@@ -244,6 +264,22 @@
     }
   });
 
+  async function loadBackgroundStatus() {
+    try {
+      const data = await requestJson("/api/settings/background");
+      const show = (id, on, text) => {
+        const badge = document.getElementById(id);
+        badge.textContent = on ? text : "вимкнено";
+        badge.className = on ? "badge badge-success" : "badge";
+      };
+      show("bg-worker", data.publication_worker, "увімкнено");
+      show("bg-monitor", data.monitor, `кожні ${data.monitor_interval_minutes} хв`);
+    } catch (error) {
+      setMessage(telegramMessage, error.message, "error");
+    }
+  }
+
+  loadBackgroundStatus();
   loadTelegramStatus();
   loadCommission();
   loadCatalogStats();

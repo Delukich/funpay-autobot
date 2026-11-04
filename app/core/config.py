@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     PUBLICATION_RETRY_DELAY_SECONDS: int = 60
     PUBLICATION_DELAY_BETWEEN_SECONDS: float = 5
 
+    # Background monitor: checks own offers and new sales on FunPay.
+    MONITOR_ENABLED: bool = False
+    MONITOR_INTERVAL_MINUTES: int = 15
+
     # Optional Telegram notifications about publication results.
     TELEGRAM_BOT_TOKEN: str | None = None
     TELEGRAM_CHAT_ID: str | None = None
