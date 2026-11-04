@@ -18,8 +18,10 @@ from tests.test_funpay_offers import FORM_44
 
 
 def offer_row(offer_id, title, price, seller=None, rating=5, reviews=10,
-              online=True, auto=False, promoted=False, **params):
+              online=True, auto=False, promoted=False, rental=False, **params):
     seller = seller or f"Seller{offer_id}"
+    if rental:
+        params["type"] = "аренда"
     attrs = "".join(f' data-f-{key}="{value}"' for key, value in params.items())
     return f"""
 <a href="https://funpay.com/uk/lots/offer?id={offer_id}" class="tc-item{' offer-promo offer-promoted' if promoted else ''}"
@@ -28,7 +30,7 @@ def offer_row(offer_id, title, price, seller=None, rating=5, reviews=10,
   <div class="tc-side hidden-xs">Асмодиане (Asmodians)</div>
   <div class="tc-desc"><div class="tc-desc-text">{title}</div></div>
   <div class="tc-user"><div class="media media-user online style-circle"><div class="media-body">
-    <div class="media-user-name"> <span class="pseudo-a">{seller}</span> </div>
+    <div class="media-user-name"> <span class="pseudo-a" data-href="https://funpay.com/uk/users/{9000 + offer_id}/">{seller}</span> </div>
     <div class="media-user-reviews"><div class="rating-stars rating-{rating}"><i class="fas"></i></div><span class="rating-mini-count">{reviews}</span></div>
   </div></div></div>
   <div class="tc-price" data-s="{price}"><div>{price} <span class="unit">€</span></div></div>
@@ -43,7 +45,7 @@ PAGE = (
 <div class="tc table-hover table-clickable">"""
     + offer_row(1, "🔥 Аккаунт 90 уровень, Заклинатель", "40.5", reviews=900, auto=True, level="90", **{"class": "%заклинатель-spiritmaster"})
     + offer_row(2, "Аккаунт 65 уровень", "20", reviews=300, level="65", **{"class": "целитель"})
-    + offer_row(3, "Аккаунт 60 уровень", "18", reviews=5, online=False, level="60", **{"class": "целитель"})
+    + offer_row(3, "Аккаунт 60 уровень", "18", reviews=5, online=False, rental=True, level="60", **{"class": "целитель"})
     + offer_row(4, "Аккаунт 62 уровень", "22", reviews=50, level="62", **{"class": "целитель"})
     + offer_row(5, "РЕКЛАМА", "0.5", reviews=10000, promoted=True, level="10")
     + "</div>"
@@ -202,7 +204,7 @@ def test_market_api(client, aion_category, monkeypatch):
 
     monkeypatch.setattr(deps, "FunPayClient", Factory)
 
-    analysis = client.get(f"/api/market/{aion_category}/analysis")
+    analysis = client.post(f"/api/market/{aion_category}/analysis", json={})
     assert analysis.status_code == 200, analysis.text
     body = analysis.json()
     assert body["regular"] == 4
@@ -231,32 +233,31 @@ def test_market_category_setting(client, catalog):
 
 
 def test_seller_filter_matches_and_validates():
-    from app.services.market import MarketError, SellerFilter
+    from app.services.market import MarketError, OfferFilter
 
     page = parse_category_page(PAGE)
     no_reviews = page.offers[0].__class__(offer_id=9, url="u", rating=None, reviews=0)
 
-    assert SellerFilter().active is False
-    assert SellerFilter(min_rating=0).matches(no_reviews) is True
-    assert SellerFilter(min_rating=1).matches(no_reviews) is False
+    assert OfferFilter(min_rating=0).matches(no_reviews) is True
+    assert OfferFilter(min_rating=1).matches(no_reviews) is False
 
-    selected = SellerFilter(min_reviews=50, max_reviews=500)
+    selected = OfferFilter(min_reviews=50, max_reviews=500)
     assert [o.offer_id for o in page.offers if selected.matches(o)] == [2, 4]
 
     with pytest.raises(MarketError, match="рейтингу"):
-        SellerFilter(min_rating=5, max_rating=3).validate()
+        OfferFilter(min_rating=5, max_rating=3).validate()
     with pytest.raises(MarketError, match="відгуків"):
-        SellerFilter(min_reviews=10, max_reviews=1).validate()
+        OfferFilter(min_reviews=10, max_reviews=1).validate()
 
 
 def test_analysis_with_seller_filter_uses_cached_page(api_session_factory, aion_category):
-    from app.services.market import SellerFilter
+    from app.services.market import OfferFilter
 
     client = FakeClient()
     with api_session_factory() as db:
         full = analyze_category(db, client, aion_category)
         filtered = analyze_category(
-            db, client, aion_category, filters=SellerFilter(min_reviews=50, max_reviews=500)
+            db, client, aion_category, filters=OfferFilter(min_reviews=50, max_reviews=500)
         )
 
     assert client.page_requests == 1  # the filter reuses the cached page
@@ -289,16 +290,19 @@ def test_market_api_filters(client, aion_category, monkeypatch):
     monkeypatch.setattr(deps, "FunPayClient", Factory)
     url = f"/api/market/{aion_category}/analysis"
 
-    body = client.get(url, params={"min_reviews": 50, "max_reviews": 500}).json()
+    body = client.post(url, json={"filters": {"min_reviews": 50, "max_reviews": 500}}).json()
     assert body["matched"] == 2
-    assert body["filters"] == {"min_rating": None, "max_rating": None, "min_reviews": 50, "max_reviews": 500}
+    assert body["filters"]["min_reviews"] == 50
+    assert body["filters"]["max_reviews"] == 500
+    assert body["excluded"] == {"reviews": 3}
 
-    assert client.get(url, params={"min_rating": 4, "max_rating": 2}).status_code == 422
-    assert client.get(url, params={"max_rating": 6}).status_code == 422
+    assert client.post(url, json={"filters": {"min_rating": 4, "max_rating": 2}}).status_code == 422
+    assert client.post(url, json={"filters": {"max_rating": 6}}).status_code == 422
 
-    nobody = client.get(url, params={"min_reviews": 100000})
+    nobody = client.post(url, json={"filters": {"min_reviews": 100000}})
     assert nobody.status_code == 404
-    assert "Розшир діапазон" in nobody.json()["detail"]
+    assert "Розшир його" in nobody.json()["detail"]
+    assert "кількість відгуків: 5" in nobody.json()["detail"]
 
     product = client.post("/api/products", json={"name": "Мій акаунт"}).json()
     suggestion = client.post(
@@ -324,3 +328,71 @@ def test_strongest_offers_are_limited_per_seller():
 
     assert [o.seller for o in top].count("BigShop") == MAX_PER_SELLER
     assert len(top) == 4
+
+
+
+def test_parser_reads_seller_id_and_rental_type():
+    page = parse_category_page(PAGE)
+    assert page.offers[0].seller_id == "9001"
+    assert page.offers[2].params["type"] == "аренда"
+
+
+def test_parse_seller_blocklist():
+    from app.services.market import parse_seller_blocklist
+
+    nicks, ids = parse_seller_blocklist(
+        "# мої конкуренти\n@BigShop, 123; https://funpay.com/uk/users/456/\n  shop2  "
+    )
+    assert nicks == {"bigshop", "shop2"}
+    assert ids == {"123", "456"}
+
+
+def test_offer_filter_reasons():
+    from app.services.market import OfferFilter
+
+    offers = {offer.offer_id: offer for offer in parse_category_page(PAGE).offers}
+
+    assert OfferFilter(seller_blocklist="seller1").exclusion_reason(offers[1]) == "blocked"
+    assert OfferFilter(seller_blocklist="9002").exclusion_reason(offers[2]) == "blocked"
+    assert OfferFilter(online_only=True).exclusion_reason(offers[3]) == "online"
+    assert OfferFilter(auto_delivery_only=True).exclusion_reason(offers[2]) == "auto"
+    assert OfferFilter(auto_delivery_only=True).exclusion_reason(offers[1]) is None
+    assert OfferFilter(skip_rentals=True).exclusion_reason(offers[3]) == "rental"
+    assert OfferFilter(skip_rentals=True).exclusion_reason(offers[2]) is None
+    assert OfferFilter(min_price=Decimal("19")).exclusion_reason(offers[3]) == "price"
+    assert OfferFilter(max_price=Decimal("21")).exclusion_reason(offers[4]) == "price"
+
+    with pytest.raises(Exception, match="ціни"):
+        OfferFilter(min_price=Decimal("5"), max_price=Decimal("1")).validate()
+
+
+def test_analysis_counts_excluded_offers(api_session_factory, aion_category):
+    from app.services.market import OfferFilter
+
+    with api_session_factory() as db:
+        analysis = analyze_category(
+            db,
+            FakeClient(),
+            aion_category,
+            filters=OfferFilter(skip_rentals=True, seller_blocklist="Seller4", max_price=Decimal("30")),
+        )
+
+    # #1 too expensive, #3 rental, #4 blocked; #2 and the promoted #5 remain.
+    assert analysis.excluded == {"price": 1, "rental": 1, "blocked": 1}
+    assert analysis.matched == 2
+    assert [offer.offer_id for offer in analysis.top_offers] == [2]
+
+
+def test_saved_market_filters(client):
+    assert client.get("/api/settings/market-filters").json() == {"filters": {}}
+
+    saved = client.put(
+        "/api/settings/market-filters",
+        json={"min_reviews": 100, "online_only": True, "seller_blocklist": "BigShop"},
+    ).json()["filters"]
+    assert saved["min_reviews"] == 100
+    assert saved["online_only"] is True
+    assert saved["seller_blocklist"] == "BigShop"
+
+    bad = client.put("/api/settings/market-filters", json={"min_price": "5", "max_price": "1"})
+    assert bad.status_code == 422

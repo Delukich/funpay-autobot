@@ -2,7 +2,7 @@ import logging
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -12,7 +12,7 @@ from app.db.session import get_db
 from app.services.funpay_publisher import funpay_errors
 from app.services.market import (
     MarketAnalysis,
-    SellerFilter,
+    OfferFilter,
     analyze_category,
     suggest_listing,
 )
@@ -55,14 +55,25 @@ class MarketOfferRead(BaseModel):
     auto_delivery: bool
 
 
-class SellerFilterRead(BaseModel):
+class OfferFilterRead(BaseModel):
     min_rating: int | None = Field(default=None, ge=0, le=5)
     max_rating: int | None = Field(default=None, ge=0, le=5)
     min_reviews: int | None = Field(default=None, ge=0)
     max_reviews: int | None = Field(default=None, ge=0)
+    online_only: bool = False
+    auto_delivery_only: bool = False
+    skip_rentals: bool = False
+    min_price: Decimal | None = Field(default=None, ge=0)
+    max_price: Decimal | None = Field(default=None, ge=0)
+    seller_blocklist: str = Field(default="", max_length=20000)
 
-    def to_filter(self) -> SellerFilter:
-        return SellerFilter(**self.model_dump())
+    def to_filter(self) -> OfferFilter:
+        return OfferFilter(**self.model_dump())
+
+
+class AnalysisRequest(BaseModel):
+    filters: OfferFilterRead = Field(default_factory=OfferFilterRead)
+    refresh: bool = False
 
 
 class MarketAnalysisRead(BaseModel):
@@ -73,7 +84,8 @@ class MarketAnalysisRead(BaseModel):
     currency: str | None
     total: int
     matched: int
-    filters: SellerFilterRead
+    filters: OfferFilterRead
+    excluded: dict[str, int]
     regular: int
     promoted: int
     online_share: float
@@ -95,7 +107,7 @@ class SuggestRequest(BaseModel):
     params: dict[str, str] = Field(default_factory=dict)
     price_strategy: Literal["recommended", "competitive", "product"] = "recommended"
     auto_delivery: bool = False
-    filters: SellerFilterRead = Field(default_factory=SellerFilterRead)
+    filters: OfferFilterRead = Field(default_factory=OfferFilterRead)
 
 
 class SuggestionRead(BaseModel):
@@ -115,29 +127,25 @@ def load_analysis(
     db: Session,
     category_id: int,
     refresh: bool = False,
-    filters: SellerFilter | None = None,
+    filters: OfferFilter | None = None,
 ) -> MarketAnalysis:
     with funpay_client() as client, funpay_errors():
         return analyze_category(db, client, category_id, use_cache=not refresh, filters=filters)
 
 
-@router.get("/{category_id}/analysis", response_model=MarketAnalysisRead)
+@router.post("/{category_id}/analysis", response_model=MarketAnalysisRead)
 def get_analysis(
     category_id: int,
-    refresh: bool = Query(default=False),
-    min_rating: int | None = Query(default=None, ge=0, le=5),
-    max_rating: int | None = Query(default=None, ge=0, le=5),
-    min_reviews: int | None = Query(default=None, ge=0),
-    max_reviews: int | None = Query(default=None, ge=0),
+    data: AnalysisRequest,
     db: Session = Depends(get_db),
 ):
     """Prices, parameters and title patterns of other sellers' offers.
 
-    Only offers of sellers within the rating and reviews ranges are used.
+    Only offers that pass the filter (seller rating, reviews, online,
+    auto-delivery, rentals, price, blocklist) are used.
     """
 
-    filters = SellerFilter(min_rating, max_rating, min_reviews, max_reviews)
-    return serialize(load_analysis(db, category_id, refresh, filters))
+    return serialize(load_analysis(db, category_id, data.refresh, data.filters.to_filter()))
 
 
 @router.post("/{category_id}/suggest", response_model=SuggestionRead)

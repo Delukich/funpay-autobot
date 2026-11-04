@@ -52,42 +52,110 @@ class MarketError(ServiceError):
     status_code = 422
 
 
+USER_URL_RE = re.compile(r"funpay\.com/(?:[a-z]{2}/)?users/(\d+)", re.I)
+RENTAL_PREFIXES = ("аренд", "оренд", "rent")
+
+# Reasons an offer is left out of the analysis, in the order they are checked.
+EXCLUSION_REASONS = {
+    "blocked": "чорний список",
+    "rating": "рейтинг",
+    "reviews": "кількість відгуків",
+    "online": "продавець не онлайн",
+    "auto": "без автовидачі",
+    "rental": "оренда",
+    "price": "ціна поза діапазоном",
+}
+
+
+def parse_seller_blocklist(text: str | None) -> tuple[frozenset[str], frozenset[str]]:
+    """Nicknames, IDs or profile links, separated by new lines, commas or ";".
+
+    Lines starting with "#" are comments. Returns (nicknames, ids).
+    """
+
+    nicks, ids = set(), set()
+    for part in re.split(r"[\n,;]+", text or ""):
+        value = part.strip().lstrip("@").strip()
+        if not value or value.startswith("#"):
+            continue
+        match = USER_URL_RE.search(value)
+        if match:
+            ids.add(match.group(1))
+        elif value.isdigit():
+            ids.add(value)
+        else:
+            nicks.add(value.casefold())
+    return frozenset(nicks), frozenset(ids)
+
+
 @dataclass(frozen=True)
-class SellerFilter:
-    """Range of seller rating (stars 0–5) and number of reviews; None = no limit."""
+class OfferFilter:
+    """Which other sellers' offers the analysis uses; None/False = no limit."""
 
     min_rating: int | None = None
     max_rating: int | None = None
     min_reviews: int | None = None
     max_reviews: int | None = None
+    online_only: bool = False
+    auto_delivery_only: bool = False
+    skip_rentals: bool = False
+    min_price: Decimal | None = None
+    max_price: Decimal | None = None
+    seller_blocklist: str = ""
 
     def validate(self) -> None:
         for low, high, name in (
             (self.min_rating, self.max_rating, "рейтингу"),
             (self.min_reviews, self.max_reviews, "кількості відгуків"),
+            (self.min_price, self.max_price, "ціни"),
         ):
             if low is not None and high is not None and low > high:
                 raise MarketError(f"Нижня межа {name} більша за верхню.")
 
     @property
-    def active(self) -> bool:
-        return any(
-            value is not None
-            for value in (self.min_rating, self.max_rating, self.min_reviews, self.max_reviews)
-        )
+    def blocked(self) -> tuple[frozenset[str], frozenset[str]]:
+        return parse_seller_blocklist(self.seller_blocklist)
 
-    def matches(self, offer: MarketOffer) -> bool:
+    def exclusion_reason(
+        self,
+        offer: MarketOffer,
+        blocked: tuple[frozenset[str], frozenset[str]] | None = None,
+    ) -> str | None:
+        """Why the offer is left out, or None if it passes."""
+
+        nicks, ids = blocked if blocked is not None else self.blocked
+        if (offer.seller_id and offer.seller_id in ids) or offer.seller.casefold() in nicks:
+            return "blocked"
+
         # Sellers without reviews have no stars; they count as rating 0.
         rating = offer.rating or 0
-        if self.min_rating is not None and rating < self.min_rating:
-            return False
-        if self.max_rating is not None and rating > self.max_rating:
-            return False
-        if self.min_reviews is not None and offer.reviews < self.min_reviews:
-            return False
-        if self.max_reviews is not None and offer.reviews > self.max_reviews:
-            return False
-        return True
+        if (self.min_rating is not None and rating < self.min_rating) or (
+            self.max_rating is not None and rating > self.max_rating
+        ):
+            return "rating"
+        if (self.min_reviews is not None and offer.reviews < self.min_reviews) or (
+            self.max_reviews is not None and offer.reviews > self.max_reviews
+        ):
+            return "reviews"
+        if self.online_only and not offer.online:
+            return "online"
+        if self.auto_delivery_only and not offer.auto_delivery:
+            return "auto"
+        if self.skip_rentals and offer.params.get("type", "").casefold().startswith(RENTAL_PREFIXES):
+            return "rental"
+        if offer.price is not None and (
+            (self.min_price is not None and offer.price < self.min_price)
+            or (self.max_price is not None and offer.price > self.max_price)
+        ):
+            return "price"
+        return None
+
+    def matches(self, offer: MarketOffer) -> bool:
+        return self.exclusion_reason(offer) is None
+
+
+# Old name, kept for callers that only filter sellers.
+SellerFilter = OfferFilter
 
 
 @dataclass(frozen=True)
@@ -124,7 +192,9 @@ class MarketAnalysis:
     total: int
     # Offers left after the seller filter (before removing promotion).
     matched: int
-    filters: SellerFilter
+    filters: OfferFilter
+    # Reason -> number of offers left out by the filter.
+    excluded: dict[str, int]
     regular: int
     promoted: int
     online_share: float
@@ -258,9 +328,9 @@ def analyze_category(
     client: FunPayClient,
     category_id: int,
     use_cache: bool = True,
-    filters: SellerFilter | None = None,
+    filters: OfferFilter | None = None,
 ) -> MarketAnalysis:
-    filters = filters or SellerFilter()
+    filters = filters or OfferFilter()
     filters.validate()
 
     item = get_subcategory_with_game(db, category_id)
@@ -283,10 +353,22 @@ def analyze_category(
     if not priced:
         raise MarketError("У цій категорії зараз немає лотів інших продавців.", 404)
 
-    offers = [offer for offer in priced if filters.matches(offer)]
+    blocked = filters.blocked
+    offers = []
+    excluded: Counter[str] = Counter()
+    for offer in priced:
+        reason = filters.exclusion_reason(offer, blocked)
+        if reason is None:
+            offers.append(offer)
+        else:
+            excluded[reason] += 1
+
     if not offers:
+        details = ", ".join(
+            f"{EXCLUSION_REASONS[reason]}: {count}" for reason, count in excluded.most_common()
+        )
         raise MarketError(
-            f"Жоден із {len(priced)} лотів не підходить під фільтр продавців. Розшир діапазон.",
+            f"Жоден із {len(priced)} лотів не підходить під фільтр ({details}). Розшир його.",
             404,
         )
 
@@ -320,6 +402,7 @@ def analyze_category(
         total=len(priced),
         matched=len(offers),
         filters=filters,
+        excluded=dict(excluded),
         regular=len(regular),
         promoted=sum(offer.promoted for offer in offers),
         online_share=sum(offer.online for offer in regular) / len(regular),

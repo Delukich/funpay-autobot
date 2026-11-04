@@ -24,34 +24,52 @@
       </div>
     </div>
     <fieldset class="span-all">
-      <legend>Продавці, лоти яких аналізувати</legend>
+      <legend>Фільтр лотів для аналізу</legend>
       <div class="form-grid filter-grid">
         <div class="field">
           <label for="min-rating">Рейтинг від, ★</label>
-          <input id="min-rating" type="number" min="0" max="5" step="1" placeholder="0" />
+          <input id="min-rating" data-filter="min_rating" type="number" min="0" max="5" step="1" placeholder="0" />
         </div>
         <div class="field">
           <label for="max-rating">Рейтинг до, ★</label>
-          <input id="max-rating" type="number" min="0" max="5" step="1" placeholder="5" />
+          <input id="max-rating" data-filter="max_rating" type="number" min="0" max="5" step="1" placeholder="5" />
         </div>
         <div class="field">
           <label for="min-reviews">Відгуків від</label>
-          <input id="min-reviews" type="number" min="0" step="1" placeholder="0" />
+          <input id="min-reviews" data-filter="min_reviews" type="number" min="0" step="1" placeholder="0" />
         </div>
         <div class="field">
           <label for="max-reviews">Відгуків до</label>
-          <input id="max-reviews" type="number" min="0" step="1" placeholder="без обмежень" />
+          <input id="max-reviews" data-filter="max_reviews" type="number" min="0" step="1" placeholder="без обмежень" />
         </div>
+        <div class="field">
+          <label for="min-price">Ціна від</label>
+          <input id="min-price" data-filter="min_price" data-decimal type="number" min="0" step="0.01" />
+        </div>
+        <div class="field">
+          <label for="max-price">Ціна до</label>
+          <input id="max-price" data-filter="max_price" data-decimal type="number" min="0" step="0.01" placeholder="без обмежень" />
+        </div>
+      </div>
+      <div class="actions filter-checks">
+        <label class="check"><input id="online-only" data-filter="online_only" type="checkbox" /> Лише продавці онлайн</label>
+        <label class="check"><input id="auto-only" data-filter="auto_delivery_only" type="checkbox" /> Лише з автовидачею</label>
+        <label class="check"><input id="skip-rentals" data-filter="skip_rentals" type="checkbox" /> Без оренди</label>
+      </div>
+      <div class="field">
+        <label for="seller-blocklist">Чорний список продавців</label>
+        <textarea id="seller-blocklist" data-filter="seller_blocklist" rows="3"
+                  placeholder="Нік, ID або посилання на профіль — по одному в рядку або через кому"></textarea>
       </div>
       <p class="field-hint">
         Порожнє поле — без обмеження. Продавці без відгуків мають рейтинг 0.
-        Фільтр застосовується до цін, найсильніших лотів і ціни за схожими лотами.
+        Фільтр діє на ціни, найсильніші лоти й ціну за схожими лотами.
       </p>
     </fieldset>
     <div class="actions">
       <button id="analyze-button" class="btn-primary" type="button">Проаналізувати</button>
       <button id="refresh-button" type="button">Оновити дані з FunPay</button>
-      <button id="save-default-button" type="button">Зробити категорією за замовчуванням</button>
+      <button id="save-default-button" type="button">Зберегти категорію й фільтр за замовчуванням</button>
     </div>
   </div>
   <p id="category-message" class="message" role="status"></p>
@@ -157,30 +175,45 @@
   let suggestion = null;
 
   const percent = (share) => `${Math.round(share * 100)}%`;
-  const FILTER_FIELDS = {
-    min_rating: "min-rating",
-    max_rating: "max-rating",
-    min_reviews: "min-reviews",
-    max_reviews: "max-reviews",
-  };
+  const filterControls = () => [...document.querySelectorAll("[data-filter]")];
 
-  // Seller filter from the form; empty fields are left out (no limit).
-  function sellerFilters() {
+  // Filter from the form; empty fields mean no limit.
+  function readFilters() {
     const filters = {};
-    for (const [name, id] of Object.entries(FILTER_FIELDS)) {
-      const value = document.getElementById(id).value.trim();
-      if (value !== "") filters[name] = Number(value);
+    for (const control of filterControls()) {
+      const name = control.dataset.filter;
+      if (control.type === "checkbox") filters[name] = control.checked;
+      else if (control.tagName === "TEXTAREA") filters[name] = control.value.trim();
+      else if (control.value.trim() !== "") {
+        filters[name] = "decimal" in control.dataset ? control.value.trim() : Number(control.value);
+      }
     }
     return filters;
   }
 
-  function filterText(filters) {
-    const range = (low, high, unit) =>
-      low === null && high === null ? null : `${low ?? 0}–${high ?? "∞"}${unit}`;
-    return [
-      range(filters.min_rating, filters.max_rating, "★"),
-      range(filters.min_reviews, filters.max_reviews, " відгуків"),
-    ].filter(Boolean).join(", ");
+  function fillFilters(filters) {
+    for (const control of filterControls()) {
+      const value = filters[control.dataset.filter];
+      if (control.type === "checkbox") control.checked = Boolean(value);
+      else control.value = value ?? "";
+    }
+  }
+
+  const EXCLUDED_LABELS = {
+    blocked: "чорний список",
+    rating: "рейтинг",
+    reviews: "відгуки",
+    online: "не онлайн",
+    auto: "без автовидачі",
+    rental: "оренда",
+    price: "ціна",
+  };
+
+  function excludedText(excluded) {
+    return Object.entries(excluded)
+      .sort((a, b) => b[1] - a[1])
+      .map(([reason, count]) => `${EXCLUDED_LABELS[reason] || reason} — ${count}`)
+      .join(", ");
   }
 
   function stat(label, value) {
@@ -275,19 +308,18 @@
       setMessage(categoryMessage, "Спочатку обери категорію.", "error");
       return;
     }
-    const filters = sellerFilters();
-    const params = new URLSearchParams(Object.entries(filters).map(([k, v]) => [k, String(v)]));
-    if (refresh) params.set("refresh", "true");
-
     setMessage(categoryMessage, "Переглядаємо лоти на FunPay...");
     try {
-      analysis = await requestJson(`/api/market/${picker.value}/analysis?${params}`);
+      analysis = await requestJson(`/api/market/${picker.value}/analysis`, {
+        method: "POST",
+        body: { filters: readFilters(), refresh },
+      });
       renderAnalysis(analysis);
-      const applied = filterText(analysis.filters);
+      const excluded = excludedText(analysis.excluded);
       setMessage(
         categoryMessage,
-        applied
-          ? `Під фільтр (${applied}) підходить ${analysis.matched} з ${analysis.total} лотів.`
+        excluded
+          ? `Під фільтр підходить ${analysis.matched} з ${analysis.total} лотів. Відсіяно: ${excluded}.`
           : `Проаналізовано лотів: ${analysis.total}.`,
         "success",
       );
@@ -297,16 +329,23 @@
   }
 
   document.getElementById("analyze-button").addEventListener("click", () => analyze());
-  for (const id of Object.values(FILTER_FIELDS)) {
-    document.getElementById(id).addEventListener("keydown", (event) => {
-      if (event.key === "Enter") analyze();
-    });
+  for (const control of filterControls()) {
+    if (control.tagName === "INPUT" && control.type !== "checkbox") {
+      control.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") analyze();
+      });
+    }
   }
   document.getElementById("refresh-button").addEventListener("click", () => analyze(true));
   document.getElementById("save-default-button").addEventListener("click", async () => {
     try {
       await requestJson("/api/settings/market-category", { method: "PUT", body: { category_id: picker.value } });
-      setMessage(categoryMessage, picker.value ? "Категорію збережено за замовчуванням." : "Категорію за замовчуванням прибрано.", "success");
+      await requestJson("/api/settings/market-filters", { method: "PUT", body: readFilters() });
+      setMessage(
+        categoryMessage,
+        "Категорію й фільтр збережено: сторінка відкриватиметься з ними.",
+        "success",
+      );
     } catch (error) {
       setMessage(categoryMessage, error.message, "error");
     }
@@ -329,7 +368,7 @@
           params,
           price_strategy: document.getElementById("price-strategy").value,
           auto_delivery: Boolean(autoDelivery),
-          filters: analysis.filters,
+          filters: readFilters(),
         },
       });
       document.getElementById("s-title").value = suggestion.title;
@@ -396,6 +435,9 @@
           ? products.map((product) => el("option", { value: product.id }, product.name))
           : [el("option", { value: "" }, "Спочатку додай активний товар")]),
       );
+
+      const savedFilters = await requestJson("/api/settings/market-filters");
+      fillFilters(savedFilters.filters);
 
       const saved = await requestJson("/api/settings/market-category");
       if (saved.category) {

@@ -503,7 +503,18 @@ button:disabled {
 /* ---------- Market page ---------- */
 
 .filter-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.filter-checks {
+    margin: 12px 0;
+    gap: 20px;
+}
+
+@media (max-width: 1200px) {
+    .filter-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
 }
 
 @media (max-width: 850px) {

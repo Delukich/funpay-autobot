@@ -1,7 +1,7 @@
 
 from decimal import Decimal
 
-from sqlalchemy import ForeignKey, Numeric
+from sqlalchemy import JSON, ForeignKey, Numeric
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -21,3 +21,5 @@ class AppSettings(Base):
         ForeignKey("funpay_categories.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # Default filter of the market page (see OfferFilter).
+    market_filters: Mapped[dict | None] = mapped_column(JSON, nullable=True)

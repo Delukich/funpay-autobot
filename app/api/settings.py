@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.integrations.funpay.client import FunPayClient
 from app.integrations.telegram import TelegramError
 from app.services.notifications import send_telegram, telegram_configured
+from app.api.market import OfferFilterRead
 from app.api.schemas import serialize_subcategory
 from app.services.funpay_categories import (
     get_subcategory_with_game,
@@ -149,3 +150,17 @@ def update_market_category(data: MarketCategoryUpdate, db: Session = Depends(get
     app_settings.market_category_id = data.category_id
     db.commit()
     return get_market_category(db)
+
+
+@router.get("/market-filters")
+def get_market_filters(db: Session = Depends(get_db)):
+    return {"filters": get_or_create_settings(db).market_filters or {}}
+
+
+@router.put("/market-filters")
+def update_market_filters(data: OfferFilterRead, db: Session = Depends(get_db)):
+    data.to_filter().validate()
+    app_settings = get_or_create_settings(db)
+    app_settings.market_filters = data.model_dump(mode="json")
+    db.commit()
+    return get_market_filters(db)

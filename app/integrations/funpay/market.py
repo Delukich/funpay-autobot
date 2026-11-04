@@ -4,7 +4,8 @@ Verified on real pages (2026-11-03). Each offer is
 `<a href=".../lots/offer?id=ID" class="tc-item [offer-promoted]" data-online="1"
 data-auto="1" data-server="195" data-side="12" data-f-level="41" ...>` with
 `.tc-desc-text` (title), `.media-user-name` (seller), `.rating-stars rating-N`,
-`.rating-mini-count` (reviews), `.tc-price[data-s]` and `.unit` (currency).
+`.rating-mini-count` (reviews), `.tc-price[data-s]` and `.unit` (currency);
+the seller ID is in `data-href=".../users/ID/"` of the avatar or name.
 `offer-promoted` marks paid promotion. Filter labels come from
 `div.form-group.lot-field[data-id] > label.control-label`.
 """
@@ -16,6 +17,7 @@ import re
 
 
 OFFER_URL_RE = re.compile(r"/lots/offer\?id=(\d+)")
+USER_URL_RE = re.compile(r"/users/(\d+)/?")
 RATING_RE = re.compile(r"\brating-(\d)\b")
 
 
@@ -27,6 +29,7 @@ class MarketOffer:
     price: Decimal | None = None
     currency: str | None = None
     seller: str = ""
+    seller_id: str | None = None
     rating: int | None = None
     reviews: int = 0
     online: bool = False
@@ -91,6 +94,11 @@ class _CategoryPageParser(HTMLParser):
             elif tag == "label" and self._filter_id and "control-label" in classes:
                 self._label = []
             return
+
+        if self._offer.seller_id is None:
+            match = USER_URL_RE.search(attrs.get("data-href") or "")
+            if match:
+                self._offer.seller_id = match.group(1)
 
         if tag in ("div", "span"):
             self._depth += 1
