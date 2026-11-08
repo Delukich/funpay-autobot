@@ -384,3 +384,148 @@ def test_create_draft_rejects_non_lots_category(
 
     assert response.status_code == 422
     assert "категорій із лотами" in response.json()["detail"]
+
+
+from app.db.models import Publication
+
+
+def test_rewrite_draft_in_russian_returns_preview_without_saving(
+    client, product, monkeypatch
+):
+    draft = create_draft(client, product)
+    calls = []
+
+    def fake_rewrite_listing_text(title, description, language):
+        calls.append((title, description, language))
+        return {
+            "title": "Улучшенный аккаунт",
+            "description": "Подробное описание аккаунта",
+        }
+
+    monkeypatch.setattr(
+        drafts_api, "rewrite_listing_text", fake_rewrite_listing_text
+    )
+
+    response = client.post(
+        f"/api/drafts/{draft['id']}/rewrite",
+        json={"language": "ru"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "title": "Улучшенный аккаунт",
+        "description": "Подробное описание аккаунта",
+    }
+    assert calls == [
+        (draft["title"], draft["description"], "ru")
+    ]
+
+    saved = client.get(f"/api/drafts/{draft['id']}").json()
+    assert saved["title"] == draft["title"]
+    assert saved["description"] == draft["description"]
+
+
+def test_rewrite_draft_in_english_uses_english_fields(
+    client, product, monkeypatch
+):
+    draft = create_draft(
+        client,
+        product,
+        title_en="Level 60 account",
+        description_en="Full email access",
+    )
+    calls = []
+
+    def fake_rewrite_listing_text(title, description, language):
+        calls.append((title, description, language))
+        return {"title": "Improved account", "description": "Full access included"}
+
+    monkeypatch.setattr(
+        drafts_api, "rewrite_listing_text", fake_rewrite_listing_text
+    )
+
+    response = client.post(
+        f"/api/drafts/{draft['id']}/rewrite",
+        json={"language": "en"},
+    )
+
+    assert response.status_code == 200
+    assert calls == [
+        ("Level 60 account", "Full email access", "en")
+    ]
+
+
+def test_rewrite_draft_rejects_missing_english_text(
+    client, product, monkeypatch
+):
+    draft = create_draft(client, product)
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("Gemini не повинен викликатися")
+
+    monkeypatch.setattr(
+        drafts_api, "rewrite_listing_text", fail_if_called
+    )
+
+    response = client.post(
+        f"/api/drafts/{draft['id']}/rewrite",
+        json={"language": "en"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_rewrite_draft_rejects_unsupported_language(client, product):
+    draft = create_draft(client, product)
+
+    response = client.post(
+        f"/api/drafts/{draft['id']}/rewrite",
+        json={"language": "uk"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_rewrite_draft_rejects_queued_draft(
+    client, product, api_session_factory, monkeypatch
+):
+    draft = create_draft(client, product)
+
+    with api_session_factory() as db:
+        db.add(Publication(draft_id=draft["id"], status="pending"))
+        db.commit()
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("Gemini не повинен викликатися")
+
+    monkeypatch.setattr(
+        drafts_api, "rewrite_listing_text", fail_if_called
+    )
+
+    response = client.post(
+        f"/api/drafts/{draft['id']}/rewrite",
+        json={"language": "ru"},
+    )
+
+    assert response.status_code == 409
+
+
+def test_rewrite_draft_returns_502_on_gemini_error(
+    client, product, monkeypatch
+):
+    draft = create_draft(client, product)
+
+    def fail_rewrite(*args, **kwargs):
+        raise drafts_api.GeminiError("Помилка Gemini")
+
+    monkeypatch.setattr(
+        drafts_api, "rewrite_listing_text", fail_rewrite
+    )
+
+    response = client.post(
+        f"/api/drafts/{draft['id']}/rewrite",
+        json={"language": "ru"},
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Помилка Gemini"

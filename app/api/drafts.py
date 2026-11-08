@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import funpay_client
 from app.services.funpay_publisher import funpay_errors
 from app.services.offer_source import load_own_offer
+from app.services.gemini import GeminiError, rewrite_listing_text
 from app.api.schemas import SubcategoryResponse, serialize_subcategory
 from app.db.models import ListingDraft, ListingTemplate, Product, Publication
 from app.db.models.publication import PUBLICATION_ACTIVE_STATUSES
@@ -147,6 +148,15 @@ class DraftUpdate(DraftOfferFields):
 
 class DraftStatusUpdate(BaseModel):
     status: Literal["draft", "ready"]
+
+
+class DraftRewriteRequest(BaseModel):
+    language: Literal["ru", "en"]
+
+
+class DraftRewriteResponse(BaseModel):
+    title: str
+    description: str
 
 class OwnOfferDraftCreate(BaseModel):
     category_id: int = Field(gt=0)
@@ -414,6 +424,51 @@ def create_draft_from_own_offer(
         draft,
         "Не вдалося створити чернетку з власного лота.",
     )
+
+@router.post(
+    "/{draft_id}/rewrite",
+    response_model=DraftRewriteResponse,
+)
+def rewrite_draft(
+    draft_id: int,
+    data: DraftRewriteRequest,
+    db: Session = Depends(get_db),
+):
+    draft = get_draft_or_404(db, draft_id)
+
+    if draft.status not in ("draft", "ready"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="????? ?????????? ????? ???? ??? ????????.",
+        )
+
+    ensure_not_in_queue(db, draft)
+
+    if data.language == "ru":
+        title = draft.title
+        description = draft.description
+    else:
+        title = draft.title_en
+        description = draft.description_en
+
+    if not title or not title.strip() or not description or not description.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="??? ??????? ???? ? ???????? ????? ????? ??? ?????.",
+        )
+
+    try:
+        return rewrite_listing_text(
+            title=title,
+            description=description,
+            language=data.language,
+        )
+    except GeminiError as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(error),
+        ) from None
+
 
 @router.put("/{draft_id}", response_model=DraftRead)
 def update_draft(
