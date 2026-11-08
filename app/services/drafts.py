@@ -63,11 +63,12 @@ def get_readiness_errors(db: Session, draft: ListingDraft) -> list[str]:
         except ValueError as exc:
             errors.append(str(exc))
 
-    product = db.get(Product, draft.product_id)
-    if product is None:
-        errors.append("Товар чернетки не знайдено.")
-    elif not product.is_active:
-        errors.append("Товар неактивний.")
+    if draft.product_id is not None:
+        product = db.get(Product, draft.product_id)
+        if product is None:
+            errors.append("\u0422\u043e\u0432\u0430\u0440 \u0447\u0435\u0440\u043d\u0435\u0442\u043a\u0438 \u043d\u0435 \u0437\u043d\u0430\u0439\u0434\u0435\u043d\u043e.")
+        elif not product.is_active:
+            errors.append("\u0422\u043e\u0432\u0430\u0440 \u043d\u0435\u0430\u043a\u0442\u0438\u0432\u043d\u0438\u0439.")
 
     return errors
 

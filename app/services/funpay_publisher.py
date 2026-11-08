@@ -49,10 +49,14 @@ class PublishRequest:
     title_en: str | None = None
     description_en: str | None = None
     amount: int | None = None
-    extra_fields: dict[str, str] = field(default_factory=dict)
+    extra_fields: dict[str, str | bool] = field(default_factory=dict)
     make_active: bool = True
     # Goods for FunPay auto-delivery, one per line; empty = no auto-delivery.
     auto_delivery_items: tuple[str, ...] = ()
+    auto_delivery_enabled: bool = False
+    payment_msg: str | None = None
+    payment_msg_en: str | None = None
+    images: str | None = None
     # Offers already linked to other drafts; never reused for this one.
     linked_offer_ids: frozenset[int] = frozenset()
 
@@ -102,20 +106,28 @@ def build_offer_values(form: OfferForm, request: PublishRequest) -> dict[str, st
             + ". Онови додаткові поля чернетки."
         )
 
+    auto_delivery_enabled = (
+        request.auto_delivery_enabled or bool(request.auto_delivery_items)
+    )
+
     values: dict[str, str | bool] = {
         "fields[summary][ru]": request.title,
         "fields[summary][en]": request.title_en or request.title,
         "fields[desc][ru]": request.description,
         "fields[desc][en]": request.description_en or request.description,
+        "fields[payment_msg][ru]": request.payment_msg or "",
+        "fields[payment_msg][en]": request.payment_msg_en or "",
+        "fields[images]": request.images or "",
         "price": format(request.price, "f"),
         "active": request.make_active,
-        "auto_delivery": bool(request.auto_delivery_items),
+        "auto_delivery": auto_delivery_enabled,
     }
-    if request.auto_delivery_items:
-        # With auto-delivery FunPay hides "amount" and counts the goods.
+
+    if auto_delivery_enabled:
         values["secrets"] = "\n".join(request.auto_delivery_items)
     else:
         values["amount"] = str(request.amount or 1)
+
     values.update(request.extra_fields)
     return values
 

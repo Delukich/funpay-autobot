@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     DB_USER: str = "funpay_app"
     DB_PASSWORD: str
     FUNPAY_GOLDEN_KEY: str | None = None
+    GEMINI_API_KEY: str | None = None
+    GEMINI_MODEL: str = "gemini-2.5-flash"
 
     PUBLICATION_WORKER_ENABLED: bool = False
     PUBLICATION_WORKER_INTERVAL_SECONDS: int = 10

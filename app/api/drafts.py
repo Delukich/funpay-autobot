@@ -8,6 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.api.deps import funpay_client
+from app.services.funpay_publisher import funpay_errors
+from app.services.offer_source import load_own_offer
 from app.api.schemas import SubcategoryResponse, serialize_subcategory
 from app.db.models import ListingDraft, ListingTemplate, Product, Publication
 from app.db.models.publication import PUBLICATION_ACTIVE_STATUSES
@@ -20,7 +23,11 @@ from app.services.drafts import (
     ensure_ready_for_publication,
     get_readiness_errors,
 )
-from app.services.funpay_categories import get_subcategory_with_game
+from app.services.funpay_categories import (
+    get_subcategory_with_game,
+    require_active_subcategory,
+)
+from app.db.models.category import CATEGORY_KIND_LOTS
 from app.services.templates import render_template
 
 router = APIRouter(prefix="/api/drafts", tags=["Drafts"])
@@ -50,21 +57,35 @@ def strip_optional_text(value):
 def clean_extra_fields(value):
     if value is None:
         return None
-    cleaned = {
-        str(name): str(item).strip()
-        for name, item in value.items()
-        if item is not None and str(item).strip()
-    }
+
+    cleaned = {}
+
+    for name, item in value.items():
+        if item is None:
+            continue
+
+        if isinstance(item, bool):
+            cleaned[str(name)] = item
+            continue
+
+        text = str(item).strip()
+        if text:
+            cleaned[str(name)] = text
+
     return cleaned or None
 
 
 class DraftOfferFields(BaseModel):
     """FunPay offer fields shared by create and update."""
 
+    payment_msg: str | None = None
+    payment_msg_en: str | None = None
+    images: str | None = None
+    auto_delivery_enabled: bool = False
     title_en: str | None = Field(default=None, max_length=TITLE_MAX_LENGTH)
     description_en: str | None = None
     amount: int | None = Field(default=None, ge=1, le=1_000_000)
-    extra_fields: dict[str, str | int | None] | None = None
+    extra_fields: dict[str, str | int | bool | None] | None = None
     auto_delivery_items: str | None = None
 
     @field_validator("auto_delivery_items", mode="before")
@@ -77,7 +98,14 @@ class DraftOfferFields(BaseModel):
         lines = [line.strip() for line in value.splitlines() if line.strip()]
         return "\n".join(lines) or None
 
-    @field_validator("title_en", "description_en", mode="before")
+    @field_validator(
+        "title_en",
+        "description_en",
+        "payment_msg",
+        "payment_msg_en",
+        "images",
+        mode="before",
+    )
     @classmethod
     def strip_en_text(cls, value):
         return strip_optional_text(value)
@@ -120,22 +148,31 @@ class DraftUpdate(DraftOfferFields):
 class DraftStatusUpdate(BaseModel):
     status: Literal["draft", "ready"]
 
+class OwnOfferDraftCreate(BaseModel):
+    category_id: int = Field(gt=0)
+    offer_id: int = Field(gt=0)
+
 
 class DraftRead(BaseModel):
     id: int
-    product_id: int
+    product_id: int | None
     title: str
     description: str
     title_en: str | None
     description_en: str | None
     price: Decimal | None
     amount: int | None
-    extra_fields: dict[str, str] | None
+    extra_fields: dict[str, str | int | bool] | None
     auto_delivery_items: str | None
     funpay_subcategory_id: int | None
     category: SubcategoryResponse | None
     status: str
     readiness_errors: list[str]
+    source_offer_id: int | None
+    payment_msg: str | None
+    payment_msg_en: str | None
+    images: str | None
+    auto_delivery_enabled: bool
 
 
 def serialize_draft(db: Session, draft: ListingDraft) -> DraftRead:
@@ -160,6 +197,11 @@ def serialize_draft(db: Session, draft: ListingDraft) -> DraftRead:
         category=category,
         status=draft.status,
         readiness_errors=get_readiness_errors(db, draft),
+        source_offer_id=draft.source_offer_id,
+        payment_msg=draft.payment_msg,
+        payment_msg_en=draft.payment_msg_en,
+        images=draft.images,
+        auto_delivery_enabled=draft.auto_delivery_enabled,
     )
 
 
@@ -271,6 +313,107 @@ def create_draft(
 
     return commit_draft(db, draft, "Не вдалося зберегти чернетку.")
 
+@router.post(
+    "/from-own-offer",
+    response_model=DraftRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_draft_from_own_offer(
+    data: OwnOfferDraftCreate,
+    db: Session = Depends(get_db),
+):
+    try:
+        item = require_active_subcategory(db, data.category_id)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from None
+
+    if item.subcategory.kind != CATEGORY_KIND_LOTS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Переписування доступне лише для категорій із лотами.",
+        )
+
+    with funpay_client() as client, funpay_errors():
+        source = load_own_offer(
+            db,
+            client,
+            data.category_id,
+            data.offer_id,
+        )
+
+    form = source.form
+
+    def field_value(name: str) -> str:
+        item = form.get(name)
+        return item.value.strip() if item is not None else ""
+
+    def checkbox_value(name: str) -> bool:
+        item = form.get(name)
+        return bool(item and item.checked)
+
+    title = field_value("fields[summary][ru]")
+    description = field_value("fields[desc][ru]")
+
+    if not title or not description:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="У вихідному лоті відсутній заголовок або опис.",
+        )
+
+    raw_price = field_value("price")
+    try:
+        price = Decimal(raw_price) if raw_price else source.own_offer.price
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Не вдалося прочитати ціну вихідного лота.",
+        ) from None
+
+    raw_amount = field_value("amount") or source.own_offer.amount
+    try:
+        amount = int(raw_amount) if raw_amount else None
+    except (ValueError, TypeError):
+        amount = None
+
+    auto_delivery_enabled = checkbox_value("auto_delivery")
+    secrets = field_value("secrets") if auto_delivery_enabled else ""
+
+    extra_fields = {}
+
+    for item in form.extra_fields:
+        if item.kind == "checkbox":
+            extra_fields[item.name] = item.checked
+        elif item.value.strip():
+            extra_fields[item.name] = item.value
+
+    draft = ListingDraft(
+        product_id=None,
+        source_offer_id=source.own_offer.offer_id,
+        title=title,
+        description=description,
+        title_en=field_value("fields[summary][en]") or None,
+        description_en=field_value("fields[desc][en]") or None,
+        payment_msg=field_value("fields[payment_msg][ru]") or None,
+        payment_msg_en=field_value("fields[payment_msg][en]") or None,
+        images=field_value("fields[images]") or None,
+        price=price,
+        amount=amount,
+        extra_fields=extra_fields or None,
+        auto_delivery_items=secrets or None,
+        auto_delivery_enabled=auto_delivery_enabled,
+        funpay_subcategory_id=source.category_id,
+        status="draft",
+    )
+    db.add(draft)
+
+    return commit_draft(
+        db,
+        draft,
+        "Не вдалося створити чернетку з власного лота.",
+    )
 
 @router.put("/{draft_id}", response_model=DraftRead)
 def update_draft(
@@ -301,6 +444,10 @@ def update_draft(
         draft.amount = data.amount
         draft.extra_fields = data.extra_fields
         draft.auto_delivery_items = data.auto_delivery_items
+        draft.payment_msg = data.payment_msg
+        draft.payment_msg_en = data.payment_msg_en
+        draft.images = data.images
+        draft.auto_delivery_enabled = data.auto_delivery_enabled
 
         # A ready draft must stay publishable after the edit.
         if draft.status == "ready":

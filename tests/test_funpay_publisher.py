@@ -13,6 +13,7 @@ from app.services.funpay_publisher import (
     PermanentPublishError,
     PublishRequest,
     TransientPublishError,
+    build_offer_values,
     publish_offer,
 )
 from tests.test_funpay_offers import FORM_44
@@ -192,3 +193,50 @@ def test_matching_state_has_no_warning():
     client = FakeClient(after=[offer(1, "Акаунт Aion 65 рівня", active=False)])
 
     assert publish_offer(client, REQUEST).warning is None
+
+def test_build_offer_values_preserves_source_data():
+    form = parse_offer_form(FORM_44)
+    request = PublishRequest(
+        node_id=44,
+        title="Новий заголовок",
+        description="Новий опис",
+        price=Decimal("15.50"),
+        title_en="New title",
+        description_en="New description",
+        payment_msg="Повідомлення після оплати",
+        payment_msg_en="Payment message",
+        images="image-data",
+        amount=7,
+        extra_fields={"server_id": "194", "fields[level]": "65"},
+    )
+
+    values = build_offer_values(form, request)
+
+    assert values["fields[summary][ru]"] == "Новий заголовок"
+    assert values["fields[summary][en]"] == "New title"
+    assert values["fields[desc][ru]"] == "Новий опис"
+    assert values["fields[desc][en]"] == "New description"
+    assert values["fields[payment_msg][ru]"] == "Повідомлення після оплати"
+    assert values["fields[payment_msg][en]"] == "Payment message"
+    assert values["fields[images]"] == "image-data"
+    assert values["price"] == "15.50"
+    assert values["amount"] == "7"
+    assert values["auto_delivery"] is False
+
+
+def test_build_offer_values_preserves_auto_delivery_state():
+    form = parse_offer_form(FORM_44)
+    request = PublishRequest(
+        node_id=44,
+        title="Заголовок",
+        description="Опис",
+        price=Decimal("10"),
+        auto_delivery_enabled=True,
+        auto_delivery_items=("Ключ-1", "Ключ-2"),
+    )
+
+    values = build_offer_values(form, request)
+
+    assert values["auto_delivery"] is True
+    assert values["secrets"] == "Ключ-1\nКлюч-2"
+    assert "amount" not in values

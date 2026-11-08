@@ -1,7 +1,9 @@
 from decimal import Decimal
 
 from app.db.models import FunPayCategory, Publication
-from tests.conftest import create_draft
+from tests.conftest import catalog, create_draft
+from app.api import drafts as drafts_api
+from app.integrations.funpay.offers import OfferForm, OfferFormField, OwnOffer
 
 
 def test_product_rejects_game_or_inactive_category(client, catalog):
@@ -163,3 +165,222 @@ def test_product_with_drafts_cannot_be_deleted(client, product):
     assert client.delete(f"/api/drafts/{draft['id']}").status_code == 204
     assert client.delete(f"/api/products/{product['id']}").status_code == 204
     assert client.delete(f"/api/products/{product['id']}").status_code == 404
+
+def test_create_draft_from_own_offer(client, catalog, monkeypatch):
+    fields = [
+        OfferFormField("fields[summary][ru]", "text", value="Акаунт рівня 90"),
+        OfferFormField("fields[summary][en]", "text", value="Level 90 account"),
+        OfferFormField("fields[desc][ru]", "textarea", value="Повний доступ"),
+        OfferFormField("fields[desc][en]", "textarea", value="Full access"),
+        OfferFormField("fields[payment_msg][ru]", "textarea", value="Дякую за покупку"),
+        OfferFormField("fields[payment_msg][en]", "textarea", value="Thanks for purchase"),
+        OfferFormField("fields[images]", "text", value="image-data"),
+        OfferFormField("price", "text", value="25.50"),
+        OfferFormField("amount", "text", value="3"),
+        OfferFormField("auto_delivery", "checkbox", checked=True),
+        OfferFormField("secrets", "textarea", value="CODE-1\nCODE-2"),
+        OfferFormField("server_id", "select", value="eu"),
+        OfferFormField("fields[bonus]", "checkbox", checked=True),
+        OfferFormField("fields[optional]", "checkbox", checked=False),
+    ]
+
+    form = OfferForm(
+        action="/lots/offerSave",
+        hidden={"csrf_token": "test", "offer_id": "123", "node_id": "3486"},
+        fields=fields,
+    )
+
+    own_offer = OwnOffer(
+        offer_id=123,
+        summary="Акаунт рівня 90",
+        amount="3",
+        price=Decimal("25.50"),
+        is_active=True,
+    )
+
+    class FakeClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def get_own_offers(self, node_id):
+            assert node_id == 3486
+            return [own_offer]
+
+        def get_offer_form(self, node_id, offer_id):
+            assert node_id == 3486
+            assert offer_id == 123
+            return form
+
+    monkeypatch.setattr(drafts_api, "funpay_client", lambda: FakeClient())
+
+    response = client.post(
+        "/api/drafts/from-own-offer",
+        json={
+            "category_id": catalog["active"],
+            "offer_id": 123,
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    draft = response.json()
+
+    assert draft["source_offer_id"] == 123
+    assert draft["title"] == "Акаунт рівня 90"
+    assert draft["title_en"] == "Level 90 account"
+    assert draft["description"] == "Повний доступ"
+    assert draft["description_en"] == "Full access"
+    assert draft["payment_msg"] == "Дякую за покупку"
+    assert draft["payment_msg_en"] == "Thanks for purchase"
+    assert draft["images"] == "image-data"
+    assert Decimal(draft["price"]) == Decimal("25.50")
+    assert draft["amount"] == 3
+    assert draft["auto_delivery_enabled"] is True
+    assert draft["auto_delivery_items"] == "CODE-1\nCODE-2"
+    assert draft["extra_fields"] == {
+        "server_id": "eu",
+        "fields[bonus]": True,
+        "fields[optional]": False,
+    }
+
+def test_create_draft_rejects_foreign_offer(client, catalog, monkeypatch):
+    class FakeClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def get_own_offers(self, node_id):
+            return [
+                OwnOffer(
+                    offer_id=456,
+                    summary="Мій інший лот",
+                    amount="1",
+                    price=Decimal("10"),
+                    is_active=True,
+                )
+            ]
+
+        def get_offer_form(self, node_id, offer_id):
+            raise AssertionError("Форма чужого лота не повинна завантажуватися")
+
+    monkeypatch.setattr(drafts_api, "funpay_client", lambda: FakeClient())
+
+    response = client.post(
+        "/api/drafts/from-own-offer",
+        json={
+            "category_id": catalog["active"],
+            "offer_id": 123,
+        },
+    )
+
+    assert response.status_code == 404
+    assert "серед твоїх оголошень" in response.json()["detail"]
+
+def test_create_draft_rejects_mismatched_form_offer_id(
+    client, catalog, monkeypatch
+):
+    class FakeClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def get_own_offers(self, node_id):
+            return [
+                OwnOffer(
+                    offer_id=123,
+                    summary="Мій лот",
+                    amount="1",
+                    price=Decimal("10"),
+                    is_active=True,
+                )
+            ]
+
+        def get_offer_form(self, node_id, offer_id):
+            return OfferForm(
+                action="/lots/offerSave",
+                hidden={"csrf_token": "test", "offer_id": "999"},
+                fields=[],
+            )
+
+    monkeypatch.setattr(drafts_api, "funpay_client", lambda: FakeClient())
+
+    response = client.post(
+        "/api/drafts/from-own-offer",
+        json={
+            "category_id": catalog["active"],
+            "offer_id": 123,
+        },
+    )
+
+    assert response.status_code == 502
+    assert "іншого оголошення" in response.json()["detail"]
+
+def test_create_draft_rejects_non_lots_category(
+    client, api_session_factory, catalog, monkeypatch
+):
+    with api_session_factory() as db:
+        category = FunPayCategory(
+            name="Тестова категорія",
+            funpay_id=9999,
+            kind="chips",
+            parent_id=catalog["game"],
+            is_active=True,
+        )
+        db.add(category)
+        db.commit()
+        db.refresh(category)
+        category_id = category.id
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("FunPay не повинен викликатися")
+
+    monkeypatch.setattr(drafts_api, "funpay_client", fail_if_called)
+
+    response = client.post(
+        "/api/drafts/from-own-offer",
+        json={
+            "category_id": category_id,
+            "offer_id": 123,
+        },
+    )
+
+    assert response.status_code == 422
+    assert "категорій із лотами" in response.json()["detail"]
+
+def test_create_draft_rejects_non_lots_category(
+    client, api_session_factory, catalog, monkeypatch
+):
+    with api_session_factory() as db:
+        category = FunPayCategory(
+            name="Тестова категорія",
+            funpay_id=9999,
+            kind="chips",
+            parent_id=catalog["game"],
+            is_active=True,
+        )
+        db.add(category)
+        db.commit()
+        db.refresh(category)
+        category_id = category.id
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("FunPay не повинен викликатися")
+
+    monkeypatch.setattr(drafts_api, "funpay_client", fail_if_called)
+
+    response = client.post(
+        "/api/drafts/from-own-offer",
+        json={
+            "category_id": category_id,
+            "offer_id": 123,
+        },
+    )
+
+    assert response.status_code == 422
+    assert "категорій із лотами" in response.json()["detail"]

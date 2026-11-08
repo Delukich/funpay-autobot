@@ -59,6 +59,8 @@ def build_publish_request(
             )
         )
     )
+    if draft.source_offer_id is not None:
+        linked_offer_ids = linked_offer_ids | {draft.source_offer_id}
 
     return PublishRequest(
         node_id=category.funpay_id,
@@ -70,14 +72,18 @@ def build_publish_request(
         price=Decimal(draft.price),
         amount=draft.amount,
         extra_fields={
-            str(name): str(value)
+            str(name): value if isinstance(value, bool) else str(value)
             for name, value in (draft.extra_fields or {}).items()
-            if value not in (None, "")
+            if value is not None and (isinstance(value, bool) or str(value).strip())
         },
         make_active=publication.make_active,
         auto_delivery_items=tuple(
             line for line in (draft.auto_delivery_items or "").splitlines() if line.strip()
         ),
+        auto_delivery_enabled=draft.auto_delivery_enabled,
+        payment_msg=draft.payment_msg,
+        payment_msg_en=draft.payment_msg_en,
+        images=draft.images,
     )
 
 

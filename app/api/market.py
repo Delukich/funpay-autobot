@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 from decimal import Decimal
 from typing import Literal
 
@@ -16,6 +16,7 @@ from app.services.market import (
     analyze_category,
     suggest_listing,
 )
+from app.services.offer_source import load_source_offer
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,42 @@ class MarketOfferRead(BaseModel):
     reviews: int
     online: bool
     auto_delivery: bool
+
+
+class SourceMarketOfferRead(BaseModel):
+    offer_id: int
+    url: str
+    title: str
+    price: Decimal | None
+    currency: str | None
+    seller: str
+    seller_id: str | None
+    rating: int | None
+    reviews: int
+    online: bool
+    auto_delivery: bool
+    promoted: bool
+    params: dict[str, str]
+
+
+class SourceDetailRead(BaseModel):
+    offer_id: int | None
+    seller_id: str | None
+    seller: str | None
+    auto_delivery: bool
+    params: dict[str, str]
+    short_description: str
+    description: str
+    images: list[str]
+
+
+class SourceOfferRead(BaseModel):
+    category_id: int
+    node_id: int
+    game: str
+    category: str
+    market: SourceMarketOfferRead
+    detail: SourceDetailRead
 
 
 class OfferFilterRead(BaseModel):
@@ -131,6 +168,30 @@ def load_analysis(
 ) -> MarketAnalysis:
     with funpay_client() as client, funpay_errors():
         return analyze_category(db, client, category_id, use_cache=not refresh, filters=filters)
+
+
+@router.get(
+    "/{category_id}/offers/{offer_id}/source",
+    response_model=SourceOfferRead,
+)
+def get_source_offer(
+    category_id: int,
+    offer_id: int,
+    db: Session = Depends(get_db),
+):
+    """Load the market card and full details of one source offer."""
+
+    with funpay_client() as client, funpay_errors():
+        source = load_source_offer(db, client, category_id, offer_id)
+
+    return SourceOfferRead(
+        category_id=source.category_id,
+        node_id=source.node_id,
+        game=source.game,
+        category=source.category,
+        market=SourceMarketOfferRead.model_validate(source.market, from_attributes=True),
+        detail=SourceDetailRead.model_validate(source.detail, from_attributes=True),
+    )
 
 
 @router.post("/{category_id}/analysis", response_model=MarketAnalysisRead)
