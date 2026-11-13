@@ -9,6 +9,10 @@ from sqlalchemy.orm import Session
 from app.api.deps import funpay_client, funpay_configured
 from app.db.models.publication import OFFER_STATE_DELETED
 from app.db.session import get_db
+from app.db.models import ListingDraft
+from app.core.errors import ServiceError
+from app.jobs.publication_worker import build_publish_request
+from app.services.funpay_publisher import UNCERTAIN_PUBLISH_MARKER, offer_form_matches_request
 from app.services.funpay_offers import (
     OfferChanges,
     delete_offer,
@@ -89,6 +93,11 @@ class PublicationRead(BaseModel):
     offer_price: Decimal | None
     offer_amount: str | None
     offer_checked_at: datetime | None
+    # Watch over the competitor offer this copy was made from.
+    original_state: str | None = None
+    original_checked_at: datetime | None = None
+    replaced_at: datetime | None = None
+    replaced_by_offer_id: int | None = None
     external_url: str | None
     error_message: str | None
     created_at: datetime
@@ -276,7 +285,14 @@ def confirm_manual(
 ):
     """Link an offer the user placed on FunPay by hand (checked on FunPay)."""
 
+    publication = get_publication(db, publication_id)
+    uncertain_copy = (
+        publication.status == "failed"
+        and (publication.error_message or "").startswith(UNCERTAIN_PUBLISH_MARKER)
+    )
     if not funpay_configured():
+        if uncertain_copy:
+            raise ServiceError("Для звірки невизначеної публікації потрібен налаштований ключ FunPay.", 503)
         return confirm_manual_publication(db, publication_id, data.offer)
 
     with funpay_client() as client, funpay_errors():
@@ -285,4 +301,17 @@ def confirm_manual(
             offers = client.get_own_offers(node_id)
             return next((offer for offer in offers if offer.offer_id == offer_id), None)
 
-        return confirm_manual_publication(db, publication_id, data.offer, find_offer=find_offer)
+        def verify_offer(node_id, offer):
+            draft = db.get(ListingDraft, publication.draft_id)
+            if draft is None:
+                return False
+            request = build_publish_request(db, draft, publication)
+            return request.node_id == node_id and offer_form_matches_request(client, offer, request)
+
+        return confirm_manual_publication(
+            db,
+            publication_id,
+            data.offer,
+            find_offer=find_offer,
+            verify_offer=verify_offer if uncertain_copy else None,
+        )

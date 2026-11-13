@@ -1,0 +1,328 @@
+"""Settings and status of the background auto-copy campaign."""
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.api.deps import funpay_client
+from app.api.market import OfferFilterRead
+from app.api.schemas import SubcategoryResponse, serialize_subcategory
+from app.api.settings import get_or_create_settings
+from app.core.config import settings
+from app.db.models import AutoCopyCategory
+from app.db.models.auto_copy import AUTO_COPY_ACTIVE, AUTO_COPY_DONE
+from app.db.models.category import CATEGORY_KIND_LOTS
+from app.db.session import get_db
+from app.services import publish_pacing
+from app.services.auto_copy import (
+    SORT_LABELS,
+    already_copied,
+    copied_count,
+    criteria_summary,
+    entry_filter,
+    entry_filter_data,
+    entry_sort,
+    own_seller_id,
+)
+from app.services.funpay_publisher import funpay_errors
+from app.services.market import candidate_overview
+from app.services.funpay_categories import get_subcategory_with_game
+
+router = APIRouter(prefix="/api/auto-copy", tags=["auto-copy"])
+
+
+SortBy = Literal["strongest", "cheapest", "reviews"]
+
+
+class AutoCopyCategoryRead(BaseModel):
+    id: int
+    category: SubcategoryResponse
+    position: int
+    enabled: bool
+    target_count: int | None
+    filters: OfferFilterRead
+    # True while the category still follows the market page's default filter.
+    filters_from_market: bool
+    sort_by: SortBy
+    criteria: str
+    copied_count: int
+    status: str
+    skipped_count: int
+    last_error: str | None
+    last_run_at: datetime | None
+    next_try_at: datetime | None
+
+
+class PacingRead(BaseModel):
+    published_last_24h: int
+    daily_limit: int
+    wait_seconds: int
+    min_delay_seconds: float
+    max_delay_seconds: float
+    # False while the .env defaults apply.
+    custom: bool
+
+
+class PacingUpdate(BaseModel):
+    min_delay_seconds: float = Field(ge=0, le=86400)
+    max_delay_seconds: float = Field(ge=0, le=86400)
+    daily_limit: int = Field(ge=0, le=10000, description="0 = no limit")
+
+
+class AutoCopyRead(BaseModel):
+    enabled: bool
+    funpay_configured: bool
+    pacing: PacingRead
+    sort_labels: dict[str, str]
+    categories: list[AutoCopyCategoryRead]
+
+
+class CandidateRead(BaseModel):
+    offer_id: int
+    url: str
+    title: str
+    seller: str
+    rating: int | None
+    reviews: int
+    price: Decimal | None
+    online: bool
+    auto_delivery: bool
+    # queued (will be copied, in this order) | copied | skipped | own
+    state: str
+    queue_number: int | None
+
+
+class PreviewRead(BaseModel):
+    total: int
+    matched: int
+    excluded: dict[str, int]
+    queued: int
+    criteria: str
+    items: list[CandidateRead]
+
+
+class EnabledUpdate(BaseModel):
+    enabled: bool
+
+
+class CategoryCreate(BaseModel):
+    category_id: int = Field(gt=0)
+    target_count: int | None = Field(default=None, ge=1, le=10000)
+    # Omitted = start from the market page's saved filter.
+    filters: OfferFilterRead | None = None
+    sort_by: SortBy = "strongest"
+
+
+class CategoryUpdate(BaseModel):
+    enabled: bool | None = None
+    # Send "target_count": null to copy until FunPay's limit.
+    target_count: int | None = Field(default=None, ge=1, le=10000)
+    move: int | None = Field(default=None, description="-1 = up, 1 = down")
+    filters: OfferFilterRead | None = None
+    sort_by: SortBy | None = None
+    # Resume a finished/paused category and forget skipped competitor offers.
+    restart: bool = False
+
+
+def _serialize(db: Session, entry: AutoCopyCategory) -> AutoCopyCategoryRead:
+    app_settings = get_or_create_settings(db)
+    return AutoCopyCategoryRead(
+        id=entry.id,
+        category=serialize_subcategory(get_subcategory_with_game(db, entry.category_id)),
+        position=entry.position,
+        enabled=entry.enabled,
+        target_count=entry.target_count,
+        filters=OfferFilterRead(**entry_filter_data(entry, app_settings)),
+        filters_from_market=entry.filters is None,
+        sort_by=entry_sort(entry),
+        criteria=criteria_summary(entry_filter(entry, app_settings), entry_sort(entry)),
+        copied_count=copied_count(db, entry.category_id),
+        status=entry.status,
+        skipped_count=len(entry.skipped_offer_ids or []),
+        last_error=entry.last_error,
+        last_run_at=entry.last_run_at,
+        next_try_at=entry.next_try_at,
+    )
+
+
+def _entries(db: Session) -> list[AutoCopyCategory]:
+    return list(db.scalars(
+        select(AutoCopyCategory).order_by(AutoCopyCategory.position, AutoCopyCategory.id)
+    ))
+
+
+def _get_entry(db: Session, entry_id: int) -> AutoCopyCategory:
+    entry = db.get(AutoCopyCategory, entry_id)
+    if entry is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Категорію не знайдено.")
+    return entry
+
+
+@router.get("", response_model=AutoCopyRead)
+def get_auto_copy(db: Session = Depends(get_db)):
+    app_settings = get_or_create_settings(db)
+    current = publish_pacing.limits(db)
+    return AutoCopyRead(
+        enabled=app_settings.auto_copy_enabled,
+        funpay_configured=bool(settings.FUNPAY_GOLDEN_KEY),
+        pacing=PacingRead(
+            published_last_24h=publish_pacing.saves_last_24h(db),
+            daily_limit=current.daily_limit,
+            wait_seconds=int(publish_pacing.wait_seconds(db)),
+            min_delay_seconds=current.min_delay_seconds,
+            max_delay_seconds=current.max_delay_seconds,
+            custom=current.from_ui,
+        ),
+        sort_labels=SORT_LABELS,
+        categories=[_serialize(db, entry) for entry in _entries(db)],
+    )
+
+
+@router.put("/enabled", response_model=AutoCopyRead)
+def set_enabled(data: EnabledUpdate, db: Session = Depends(get_db)):
+    app_settings = get_or_create_settings(db)
+    app_settings.auto_copy_enabled = data.enabled
+    db.commit()
+    return get_auto_copy(db)
+
+
+@router.put("/pacing", response_model=AutoCopyRead)
+def set_pacing(data: PacingUpdate, db: Session = Depends(get_db)):
+    """Pause range between offers and the 24-hour limit, for every way of publishing."""
+    if data.min_delay_seconds > data.max_delay_seconds:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Мінімальна пауза не може бути більшою за максимальну.",
+        )
+    app_settings = get_or_create_settings(db)
+    app_settings.publish_min_delay_seconds = data.min_delay_seconds
+    app_settings.publish_max_delay_seconds = data.max_delay_seconds
+    app_settings.publish_daily_limit = data.daily_limit
+    db.commit()
+    return get_auto_copy(db)
+
+
+@router.delete("/pacing", response_model=AutoCopyRead)
+def reset_pacing(db: Session = Depends(get_db)):
+    """Go back to the .env defaults."""
+    app_settings = get_or_create_settings(db)
+    app_settings.publish_min_delay_seconds = None
+    app_settings.publish_max_delay_seconds = None
+    app_settings.publish_daily_limit = None
+    db.commit()
+    return get_auto_copy(db)
+
+
+@router.post("/categories", response_model=AutoCopyRead, status_code=status.HTTP_201_CREATED)
+def add_category(data: CategoryCreate, db: Session = Depends(get_db)):
+    item = get_subcategory_with_game(db, data.category_id)
+    if item is None or item.subcategory.kind != CATEGORY_KIND_LOTS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Автокопіювання доступне лише для категорій лотів.",
+        )
+    if db.scalar(select(AutoCopyCategory.id).where(AutoCopyCategory.category_id == data.category_id)):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ця категорія вже в списку.")
+    position = (db.scalar(select(func.max(AutoCopyCategory.position))) or 0) + 1
+    filters = data.filters
+    if filters is None:
+        # Make the criteria explicit: a copy of the market page default.
+        filters = OfferFilterRead(**(get_or_create_settings(db).market_filters or {}))
+    filters.to_filter().validate()
+    db.add(AutoCopyCategory(
+        category_id=data.category_id, target_count=data.target_count, position=position,
+        filters=filters.model_dump(mode="json"), sort_by=data.sort_by,
+    ))
+    db.commit()
+    return get_auto_copy(db)
+
+
+@router.patch("/categories/{entry_id}", response_model=AutoCopyRead)
+def update_category(entry_id: int, data: CategoryUpdate, db: Session = Depends(get_db)):
+    entry = _get_entry(db, entry_id)
+    if data.enabled is not None:
+        entry.enabled = data.enabled
+    if "target_count" in data.model_fields_set:
+        entry.target_count = data.target_count
+        if entry.status == AUTO_COPY_DONE:
+            # A higher target re-opens a finished category.
+            entry.status = AUTO_COPY_ACTIVE
+    if data.filters is not None or data.sort_by is not None:
+        if data.filters is not None:
+            data.filters.to_filter().validate()
+            entry.filters = data.filters.model_dump(mode="json")
+        if data.sort_by is not None:
+            entry.sort_by = data.sort_by
+        if entry.status == "exhausted":
+            # New criteria may find offers again.
+            entry.status = AUTO_COPY_ACTIVE
+            entry.last_error = None
+    if data.restart:
+        entry.status = AUTO_COPY_ACTIVE
+        entry.skipped_offer_ids = None
+        entry.save_failures = 0
+        entry.last_error = None
+        entry.next_try_at = None
+    if data.move in (-1, 1):
+        entries = _entries(db)
+        index = next(i for i, item in enumerate(entries) if item.id == entry.id)
+        other = index + data.move
+        if 0 <= other < len(entries):
+            entries[index], entries[other] = entries[other], entries[index]
+            for position, item in enumerate(entries, start=1):
+                item.position = position
+    db.commit()
+    return get_auto_copy(db)
+
+
+@router.delete("/categories/{entry_id}", response_model=AutoCopyRead)
+def delete_category(entry_id: int, db: Session = Depends(get_db)):
+    db.delete(_get_entry(db, entry_id))
+    db.commit()
+    return get_auto_copy(db)
+
+
+@router.get("/categories/{entry_id}/preview", response_model=PreviewRead)
+def preview_category(
+    entry_id: int,
+    limit: int = Query(default=15, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    """Which competitor offers would be copied next, in order (reads FunPay)."""
+    entry = _get_entry(db, entry_id)
+    app_settings = get_or_create_settings(db)
+    filters = entry_filter(entry, app_settings)
+    sort = entry_sort(entry)
+    with funpay_client() as client, funpay_errors():
+        overview = candidate_overview(db, client, entry.category_id, filters, sort)
+        own = own_seller_id(client)
+    copied = already_copied(db, entry.category_id)
+    skipped = set(entry.skipped_offer_ids or [])
+
+    items, queued = [], 0
+    for offer in overview.ranked:
+        if own and offer.seller_id == own:
+            state = "own"
+        elif offer.offer_id in copied:
+            state = "copied"
+        elif offer.offer_id in skipped:
+            state = "skipped"
+        else:
+            state = "queued"
+            queued += 1
+        if len(items) < limit:
+            items.append(CandidateRead(
+                offer_id=offer.offer_id, url=offer.url, title=offer.title, seller=offer.seller,
+                rating=offer.rating, reviews=offer.reviews, price=offer.price,
+                online=offer.online, auto_delivery=offer.auto_delivery, state=state,
+                queue_number=queued if state == "queued" else None,
+            ))
+    return PreviewRead(
+        total=overview.total, matched=overview.matched, excluded=overview.excluded,
+        queued=queued, criteria=criteria_summary(filters, sort), items=items,
+    )

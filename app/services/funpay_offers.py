@@ -6,6 +6,7 @@ submitting that form with `deleted=1` (FunPay's own lots.min.js does the
 same). Every change is checked by reading the seller's offers afterwards.
 """
 
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -94,6 +95,10 @@ def update_offer(
         if changes.price is not None:
             values["price"] = format(changes.price, "f")
         if changes.amount is not None:
+            if form.get("amount") is None:
+                raise PermanentPublishError(
+                    "У цій категорії FunPay немає кількості (послуги, фіксовані пакети)."
+                )
             if form.get("auto_delivery") and form.get("auto_delivery").checked:
                 raise PermanentPublishError(
                     "У лота ввімкнена автовидача: FunPay рахує наявність сам."
@@ -161,15 +166,28 @@ def tracked_publications(db: Session) -> list[Publication]:
     )
 
 
-def sync_offer_states(db: Session, client: FunPayClient) -> OfferSyncResult:
-    """Read own offers per subcategory and store each offer's current state."""
+def sync_offer_states(
+    db: Session,
+    client: FunPayClient,
+    pause_seconds: float = 0.0,
+    sleep=time.sleep,
+) -> OfferSyncResult:
+    """Read own offers per subcategory and store each offer's current state.
+
+    `pause_seconds` spaces the page loads out (background monitor), so many
+    categories do not hit FunPay's rate limit at once.
+    """
 
     by_node: dict[int, list[Publication]] = defaultdict(list)
     for publication in tracked_publications(db):
         by_node[publication.funpay_node_id].append(publication)
 
+    offers_by_node = {}
     with funpay_errors():
-        offers_by_node = {node_id: client.get_own_offers(node_id) for node_id in by_node}
+        for index, node_id in enumerate(by_node):
+            if index and pause_seconds:
+                sleep(pause_seconds)
+            offers_by_node[node_id] = client.get_own_offers(node_id)
 
     counts = defaultdict(int)
     for node_id, publications in by_node.items():

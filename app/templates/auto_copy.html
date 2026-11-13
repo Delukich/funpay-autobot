@@ -1,0 +1,534 @@
+{% extends "base.html" %}
+
+{% block title %}Автокопіювання{% endblock %}
+{% block eyebrow %}Автоматична публікація{% endblock %}
+{% block lead %}
+<p class="lead">
+  Бот сам публікує копії лотів конкурентів (з новим AI-текстом) у вибраних категоріях —
+  за твоїми критеріями і по черзі.
+</p>
+{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h2>Як це працює</h2>
+  <ol class="steps">
+    <li><strong>Додай категорію</strong> і задай, скільки копій там опублікувати.</li>
+    <li><strong>Налаштуй критерії</strong>: які лоти конкурентів підходять (рейтинг, відгуки, ціна…)
+      і в якому порядку їх брати. Кнопка «Що буде скопійовано» покаже конкретні лоти.</li>
+    <li><strong>Увімкни автокопіювання.</strong> Бот іде по черзі категорій зверху вниз, публікує
+      по одному лоту з випадковою паузою і переходить далі, коли ціль досягнута або FunPay
+      не дає створювати лоти.</li>
+  </ol>
+
+  <div class="stat-grid">
+    <div class="stat"><span>Автокопіювання</span><strong id="state-enabled">—</strong></div>
+    <div class="stat"><span>Опубліковано за 24 год</span><strong id="state-today">—</strong></div>
+    <div class="stat"><span>Наступна публікація</span><strong id="state-wait">—</strong></div>
+    <div class="stat"><span>Пауза між лотами</span><strong id="state-delay">—</strong></div>
+  </div>
+  <div class="actions">
+    <button id="toggle-button" type="button" class="btn-primary">Увімкнути</button>
+    <button id="refresh-button" type="button">Оновити</button>
+  </div>
+  <p id="state-message" class="message" role="status"></p>
+
+  <details id="pacing-box" class="pacing-box">
+    <summary>Пауза між лотами і денний ліміт</summary>
+    <p class="field-hint">
+      Діє на <strong>будь-яку</strong> публікацію: автокопіювання, кнопку копіювання на «Ринку» і чергу
+      «Публікацій». Між двома лотами бот чекає випадковий час у цьому діапазоні — так публікації
+      не йдуть рівними інтервалами.
+    </p>
+    <form id="pacing-form" class="form-grid">
+      <div class="field">
+        <label for="pacing-min">Пауза від, секунд</label>
+        <input id="pacing-min" type="number" min="0" max="86400" step="1" required />
+      </div>
+      <div class="field">
+        <label for="pacing-max">Пауза до, секунд</label>
+        <input id="pacing-max" type="number" min="0" max="86400" step="1" required />
+      </div>
+      <div class="field">
+        <label for="pacing-daily">Не більше лотів за 24 години</label>
+        <input id="pacing-daily" type="number" min="0" max="10000" step="1" required />
+        <p class="field-hint">0 — без ліміту.</p>
+      </div>
+      <div class="actions span-all">
+        <button type="submit" class="btn-primary">Зберегти</button>
+        <button id="pacing-reset" type="button">Повернути типові (.env)</button>
+      </div>
+    </form>
+    <p id="pacing-message" class="message" role="status"></p>
+  </details>
+</section>
+
+<section class="panel">
+  <h2>Додати категорію</h2>
+  <form id="add-form" class="form-grid">
+    <div class="field span-all">
+      <label for="category-search">Категорія FunPay</label>
+      <div class="category-picker" id="category-picker">
+        <div class="category-picker-selected" hidden></div>
+        <input id="category-search" class="category-picker-input" type="search"
+               placeholder="Почни вводити назву гри або категорії..." />
+        <ul class="category-picker-results" hidden></ul>
+      </div>
+    </div>
+    <div id="add-criteria" class="span-all"></div>
+    <div class="actions span-all">
+      <button type="submit" class="btn-primary">Додати в чергу</button>
+    </div>
+  </form>
+  <p class="field-hint">Критерії заповнені з фільтра сторінки «Ринок» — зміни їх під цю категорію.</p>
+  <p id="add-message" class="message" role="status"></p>
+</section>
+
+<section class="panel">
+  <h2>Черга категорій</h2>
+  <p class="muted">Обробляються зверху вниз. «Скопійовано» — живі лоти, які створив бот у цій категорії.</p>
+  <p id="list-message" class="message" role="status"></p>
+  <div id="queue" class="queue-list"><p class="muted">Завантаження...</p></div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_url('category-picker.js') }}"></script>
+<script>
+  const STATUSES = {
+    active: ["Працює", "badge badge-success"],
+    done: ["Ціль досягнуто", "badge"],
+    limit: ["Ліміт FunPay", "badge badge-warning"],
+    exhausted: ["Немає що копіювати", "badge badge-warning"],
+    error: ["Потрібна увага", "badge badge-danger"],
+  };
+  const CANDIDATE_STATES = {
+    queued: ["", ""],
+    copied: ["вже скопійовано", "badge"],
+    skipped: ["пропущено", "badge badge-warning"],
+    own: ["твій лот", "badge"],
+  };
+  const EXCLUDED_LABELS = {
+    blocked: "чорний список", rating: "рейтинг", reviews: "відгуки", online: "не онлайн",
+    auto: "без автовидачі", rental: "оренда", price: "ціна",
+  };
+  const SORT_HINTS = {
+    strongest: "рейтинг × кількість відгуків, онлайн, автовидача; не більше 2 лотів від одного продавця",
+    cheapest: "від найнижчої ціни до найвищої",
+    reviews: "продавці з найбільшою кількістю відгуків першими",
+  };
+  const NUMBER_FIELDS = [
+    ["min_rating", "Рейтинг від, ★", { min: 0, max: 5, step: 1 }],
+    ["max_rating", "Рейтинг до, ★", { min: 0, max: 5, step: 1 }],
+    ["min_reviews", "Відгуків від", { min: 0, step: 1 }],
+    ["max_reviews", "Відгуків до", { min: 0, step: 1 }],
+    ["min_price", "Ціна від", { min: 0, step: 0.01, decimal: true }],
+    ["max_price", "Ціна до", { min: 0, step: 0.01, decimal: true }],
+  ];
+  const CHECK_FIELDS = [
+    ["online_only", "Лише продавці онлайн"],
+    ["auto_delivery_only", "Лише з автовидачею"],
+    ["skip_rentals", "Без оренди"],
+  ];
+
+  const picker = new CategoryPicker(document.getElementById("category-picker"));
+  const queue = document.getElementById("queue");
+  const listMessage = document.getElementById("list-message");
+  const stateMessage = document.getElementById("state-message");
+  let state = null;
+  let marketDefaults = {};
+  const openEditors = new Set();
+  const previews = new Map(); // entry id -> preview data or error text
+
+  // --- criteria form (used for adding and editing) -----------------------
+  let formCounter = 0;
+  function criteriaForm({ filters = {}, sortBy = "strongest", target = null }) {
+    const id = `cf${++formCounter}`;
+    const controls = {};
+    const root = el("div", { className: "criteria-form" });
+
+    const top = el("div", { className: "form-grid" });
+    const targetInput = el("input", {
+      id: `${id}-target`, type: "number", min: 1, max: 10000, step: 1,
+      placeholder: "до ліміту FunPay", value: target ?? "",
+    });
+    const sortSelect = el("select", { id: `${id}-sort` });
+    for (const [value, label] of Object.entries(state?.sort_labels || {
+      strongest: "найсильніші продавці", cheapest: "найдешевші", reviews: "найбільше відгуків",
+    })) {
+      sortSelect.append(el("option", { value, textContent: label, selected: value === sortBy }));
+    }
+    const sortHint = el("p", { className: "field-hint", textContent: SORT_HINTS[sortBy] || "" });
+    sortSelect.addEventListener("change", () => { sortHint.textContent = SORT_HINTS[sortSelect.value] || ""; });
+    top.append(
+      el("div", { className: "field" },
+        el("label", { htmlFor: targetInput.id, textContent: "Скільки копій опублікувати" }), targetInput),
+      el("div", { className: "field" },
+        el("label", { htmlFor: sortSelect.id, textContent: "Порядок вибору лотів" }), sortSelect, sortHint),
+    );
+
+    const fieldset = el("fieldset", {}, el("legend", { textContent: "Які лоти конкурентів копіювати" }));
+    const grid = el("div", { className: "form-grid filter-grid" });
+    for (const [name, label, opts] of NUMBER_FIELDS) {
+      const input = el("input", {
+        id: `${id}-${name}`, type: "number", min: opts.min, step: opts.step,
+        placeholder: "без обмежень", value: filters[name] ?? "",
+      });
+      if (opts.max !== undefined) input.max = opts.max;
+      input.dataset.decimal = opts.decimal ? "1" : "";
+      controls[name] = input;
+      grid.append(el("div", { className: "field" }, el("label", { htmlFor: input.id, textContent: label }), input));
+    }
+    const checks = el("div", { className: "actions filter-checks" });
+    for (const [name, label] of CHECK_FIELDS) {
+      const input = el("input", { type: "checkbox", checked: Boolean(filters[name]) });
+      controls[name] = input;
+      checks.append(el("label", { className: "check" }, input, ` ${label}`));
+    }
+    const blocklist = el("textarea", {
+      id: `${id}-blocklist`, rows: 2, value: filters.seller_blocklist || "",
+      placeholder: "Ніки або ID продавців через кому чи з нового рядка",
+    });
+    controls.seller_blocklist = blocklist;
+    fieldset.append(grid, checks, el("div", { className: "field" },
+      el("label", { htmlFor: blocklist.id, textContent: "Чорний список продавців" }), blocklist));
+    root.append(top, fieldset);
+
+    function read() {
+      const result = {};
+      for (const [name, control] of Object.entries(controls)) {
+        if (control.type === "checkbox") result[name] = control.checked;
+        else if (control.tagName === "TEXTAREA") result[name] = control.value.trim();
+        else if (control.value.trim() !== "") {
+          result[name] = control.dataset.decimal ? control.value.trim() : Number(control.value);
+        }
+      }
+      const rawTarget = targetInput.value.trim();
+      return {
+        filters: result,
+        sort_by: sortSelect.value,
+        target_count: rawTarget === "" ? null : Number(rawTarget),
+      };
+    }
+    return { element: root, read };
+  }
+
+  // --- pacing ----------------------------------------------------------------
+  function formatSeconds(value) {
+    const seconds = Math.round(Number(value));
+    if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60} хв`;
+    if (seconds >= 60) return `${Math.floor(seconds / 60)} хв ${seconds % 60} с`;
+    return `${seconds} с`;
+  }
+
+  function fillPacingForm(pacing) {
+    document.getElementById("pacing-min").value = Math.round(pacing.min_delay_seconds);
+    document.getElementById("pacing-max").value = Math.round(pacing.max_delay_seconds);
+    document.getElementById("pacing-daily").value = pacing.daily_limit;
+    document.getElementById("pacing-reset").disabled = !pacing.custom;
+  }
+
+  document.getElementById("pacing-box").addEventListener("toggle", (event) => {
+    if (event.target.open && state) fillPacingForm(state.pacing);
+  });
+
+  document.getElementById("pacing-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const message = document.getElementById("pacing-message");
+    const body = {
+      min_delay_seconds: Number(document.getElementById("pacing-min").value),
+      max_delay_seconds: Number(document.getElementById("pacing-max").value),
+      daily_limit: Number(document.getElementById("pacing-daily").value),
+    };
+    if (body.min_delay_seconds > body.max_delay_seconds) {
+      setMessage(message, "«Пауза від» не може бути більшою за «Пауза до».", "error");
+      return;
+    }
+    try {
+      state = await requestJson("/api/auto-copy/pacing", { method: "PUT", body });
+      fillPacingForm(state.pacing);
+      render();
+      setMessage(message, "Збережено. Нова пауза діє з наступної публікації.", "success");
+    } catch (error) {
+      setMessage(message, error.message, "error");
+    }
+  });
+
+  document.getElementById("pacing-reset").addEventListener("click", async () => {
+    const message = document.getElementById("pacing-message");
+    try {
+      state = await requestJson("/api/auto-copy/pacing", { method: "DELETE" });
+      fillPacingForm(state.pacing);
+      render();
+      setMessage(message, "Повернуто типові значення з .env.", "success");
+    } catch (error) {
+      setMessage(message, error.message, "error");
+    }
+  });
+
+  // --- state ---------------------------------------------------------------
+  function renderState() {
+    document.getElementById("state-enabled").textContent = state.enabled ? "Увімкнено" : "Вимкнено";
+    const pacing = state.pacing;
+    const limit = pacing.daily_limit > 0 ? ` / ${pacing.daily_limit}` : "";
+    document.getElementById("state-today").textContent = `${pacing.published_last_24h}${limit}`;
+    document.getElementById("state-wait").textContent =
+      pacing.wait_seconds > 0 ? `через ${pacing.wait_seconds} с` : "можна зараз";
+    document.getElementById("state-delay").textContent =
+      `${formatSeconds(pacing.min_delay_seconds)}–${formatSeconds(pacing.max_delay_seconds)}`;
+    // Do not overwrite values the user is typing.
+    if (!document.getElementById("pacing-box").open) fillPacingForm(pacing);
+    const toggle = document.getElementById("toggle-button");
+    toggle.textContent = state.enabled ? "Вимкнути автокопіювання" : "Увімкнути автокопіювання";
+    toggle.className = state.enabled ? "btn-danger" : "btn-primary";
+    if (!state.funpay_configured) {
+      setMessage(stateMessage, "Ключ FunPay не налаштовано в .env — автокопіювання не працюватиме.", "error");
+    }
+  }
+
+  async function patch(id, body, confirmText) {
+    if (confirmText && !confirm(confirmText)) return false;
+    try {
+      state = await requestJson(`/api/auto-copy/categories/${id}`, body === null
+        ? { method: "DELETE" } : { method: "PATCH", body });
+      setMessage(listMessage, "");
+      return true;
+    } catch (error) {
+      setMessage(listMessage, error.message, "error");
+      return false;
+    }
+  }
+
+  function button(text, onClick, className = "btn-small") {
+    const item = el("button", { type: "button", className, textContent: text });
+    item.addEventListener("click", onClick);
+    return item;
+  }
+
+  // --- preview ---------------------------------------------------------------
+  function renderPreview(entry, box) {
+    const data = previews.get(entry.id);
+    box.replaceChildren();
+    if (data === "loading") {
+      box.append(el("p", { className: "muted", textContent: "Завантажую лоти з FunPay…" }));
+      return;
+    }
+    if (typeof data === "string") {
+      box.append(el("p", { className: "message is-error", textContent: data }));
+      return;
+    }
+    const excluded = Object.entries(data.excluded)
+      .map(([reason, count]) => `${EXCLUDED_LABELS[reason] || reason}: ${count}`).join(", ");
+    box.append(el("p", {},
+      `У категорії ${data.total} лотів інших продавців, під критерії підходить ${data.matched}`,
+      excluded ? ` (відсіяно — ${excluded})` : "",
+      `. У черзі на копіювання: ${data.queued}`,
+      entry.sort_by === "strongest" ? " (не більше 2 лотів від одного продавця)." : "."));
+    if (!data.items.length) {
+      box.append(el("p", { className: "muted", textContent: "Немає лотів, що підходять." }));
+      return;
+    }
+    const body = el("tbody");
+    for (const item of data.items) {
+      const [stateLabel, stateClass] = CANDIDATE_STATES[item.state] || [item.state, "badge"];
+      const order = item.queue_number ? String(item.queue_number) : "—";
+      const flags = [item.online ? "онлайн" : "", item.auto_delivery ? "автовидача" : ""].filter(Boolean).join(", ");
+      body.append(el("tr", { className: item.state === "queued" ? "" : "row-muted" },
+        el("td", {}, order),
+        el("td", {},
+          el("a", { href: item.url, target: "_blank", rel: "noopener noreferrer", textContent: item.title || `#${item.offer_id}` }),
+          stateLabel ? el("span", { className: `${stateClass} badge-inline`, textContent: stateLabel }) : null),
+        el("td", {}, item.seller || "—", flags ? el("div", { className: "muted", textContent: flags }) : null),
+        el("td", { className: "nowrap" }, item.rating ? `${item.rating}★` : "—", ` · ${item.reviews}`),
+        el("td", { className: "nowrap" }, formatMoney(item.price)),
+      ));
+    }
+    box.append(el("div", { className: "table-wrap" }, el("table", { className: "table" },
+      el("thead", {}, el("tr", {},
+        el("th", { textContent: "Черга" }), el("th", { textContent: "Лот конкурента" }),
+        el("th", { textContent: "Продавець" }), el("th", { textContent: "Рейтинг · відгуки" }),
+        el("th", { textContent: "Ціна" }))),
+      body)));
+    box.append(el("p", { className: "field-hint",
+      textContent: "Номер у колонці «Черга» — порядок, у якому бот копіюватиме лоти. Ціна копії = ціна конкурента." }));
+  }
+
+  async function loadPreview(entry, box) {
+    previews.set(entry.id, "loading");
+    renderPreview(entry, box);
+    try {
+      previews.set(entry.id, await requestJson(`/api/auto-copy/categories/${entry.id}/preview?limit=20`));
+    } catch (error) {
+      previews.set(entry.id, error.message);
+    }
+    renderPreview(entry, box);
+  }
+
+  // --- queue -----------------------------------------------------------------
+  function renderCard(entry, index) {
+    const [label, badgeClass] = STATUSES[entry.status] || [entry.status, "badge"];
+    const card = el("article", { className: `queue-card${entry.enabled ? "" : " is-disabled"}` });
+
+    const progressText = entry.target_count
+      ? `Скопійовано ${entry.copied_count} з ${entry.target_count}`
+      : `Скопійовано ${entry.copied_count} (до ліміту FunPay)`;
+    const progress = el("progress", { className: "queue-progress", max: entry.target_count || 1,
+      value: entry.target_count ? Math.min(entry.copied_count, entry.target_count) : 0 });
+
+    card.append(el("div", { className: "queue-card-head" },
+      el("span", { className: "queue-number", textContent: String(index + 1) }),
+      el("h3", { textContent: CategoryPicker.formatLabel(entry.category) }),
+      el("span", { className: badgeClass, textContent: entry.enabled ? label : `${label} · вимкнено` }),
+    ));
+    card.append(el("div", { className: "queue-progress-row" },
+      el("span", { textContent: progressText }), entry.target_count ? progress : null));
+    card.append(el("p", { className: "queue-criteria" },
+      el("strong", { textContent: "Критерії: " }), entry.criteria,
+      entry.filters_from_market ? el("span", { className: "muted", textContent: " (з фільтра «Ринку»)" }) : null));
+
+    const details = [];
+    if (entry.status === "done") details.push("Щоб скопіювати ще, збільш ціль у «Критерії і ціль».");
+    if (entry.last_error) details.push(entry.last_error);
+    if (entry.skipped_count) details.push(`Пропущено непридатних лотів: ${entry.skipped_count}`);
+    if (entry.next_try_at) details.push(`Повтор після ${formatDate(entry.next_try_at)}`);
+    if (entry.last_run_at) details.push(`Остання спроба: ${formatDate(entry.last_run_at)}`);
+    if (details.length) {
+      card.append(el("div", { className: "muted queue-details" }, ...details.map((text) => el("div", { textContent: text }))));
+    }
+
+    const editorBox = el("div", { className: "queue-panel", hidden: !openEditors.has(entry.id) });
+    const previewBox = el("div", { className: "queue-panel", hidden: !previews.has(entry.id) });
+
+    const editButton = button(openEditors.has(entry.id) ? "Сховати критерії" : "Критерії і ціль", () => {
+      if (openEditors.has(entry.id)) openEditors.delete(entry.id); else openEditors.add(entry.id);
+      renderQueue();
+    });
+    const previewButton = button(previews.has(entry.id) ? "Сховати лоти" : "Що буде скопійовано", () => {
+      if (previews.has(entry.id)) { previews.delete(entry.id); renderQueue(); return; }
+      previewBox.hidden = false;
+      previewButton.textContent = "Сховати лоти";
+      loadPreview(entry, previewBox);
+    });
+
+    card.append(el("div", { className: "queue-actions" },
+      editButton,
+      previewButton,
+      index > 0 ? button("↑", async () => { if (await patch(entry.id, { move: -1 })) render(); }) : null,
+      index < state.categories.length - 1
+        ? button("↓", async () => { if (await patch(entry.id, { move: 1 })) render(); })
+        : null,
+      button(entry.enabled ? "Призупинити" : "Відновити", async () => {
+        if (await patch(entry.id, { enabled: !entry.enabled })) render();
+      }),
+      // "Done" is reopened by raising the target in «Критерії і ціль».
+      entry.status !== "active" && entry.status !== "done"
+        ? button("Продовжити", async () => { if (await patch(entry.id, { restart: true })) render(); })
+        : entry.skipped_count
+          ? button("Скинути пропущені", async () => {
+              if (await patch(entry.id, { restart: true },
+                `Повернути ${entry.skipped_count} пропущених лотів у чергу на копіювання?`)) render();
+            })
+          : null,
+      button("Прибрати", async () => {
+        if (await patch(entry.id, null, "Прибрати категорію з автокопіювання? Опубліковані лоти залишаться.")) {
+          openEditors.delete(entry.id); previews.delete(entry.id); render();
+        }
+      }, "btn-small btn-danger"),
+    ));
+
+    if (openEditors.has(entry.id)) {
+      const form = criteriaForm({ filters: entry.filters, sortBy: entry.sort_by, target: entry.target_count });
+      const save = button("Зберегти критерії", async () => {
+        const values = form.read();
+        if (await patch(entry.id, values)) {
+          openEditors.delete(entry.id);
+          previews.delete(entry.id);
+          render();
+          setMessage(listMessage, "Критерії збережено.", "success");
+        }
+      }, "btn-primary");
+      editorBox.append(form.element, el("div", { className: "actions" }, save));
+    }
+    if (previews.has(entry.id)) renderPreview(entry, previewBox);
+    card.append(editorBox, previewBox);
+    return card;
+  }
+
+  function renderQueue() {
+    queue.replaceChildren();
+    if (!state.categories.length) {
+      queue.append(el("p", { className: "muted", textContent: "Категорій ще немає — додай першу вище." }));
+      return;
+    }
+    state.categories.forEach((entry, index) => queue.append(renderCard(entry, index)));
+  }
+
+  function render() {
+    renderState();
+    renderQueue();
+  }
+
+  async function load() {
+    try {
+      state = await requestJson("/api/auto-copy");
+      render();
+    } catch (error) {
+      setMessage(listMessage, error.message, "error");
+    }
+  }
+
+  // --- add form ----------------------------------------------------------------
+  let addForm = null;
+  function resetAddForm() {
+    addForm = criteriaForm({ filters: marketDefaults });
+    document.getElementById("add-criteria").replaceChildren(addForm.element);
+  }
+
+  document.getElementById("add-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const message = document.getElementById("add-message");
+    if (picker.value === null) {
+      setMessage(message, "Вибери категорію.", "error");
+      return;
+    }
+    try {
+      state = await requestJson("/api/auto-copy/categories", {
+        method: "POST", body: { category_id: picker.value, ...addForm.read() },
+      });
+      render();
+      picker.clear();
+      resetAddForm();
+      setMessage(message, "Категорію додано в чергу.", "success");
+    } catch (error) {
+      setMessage(message, error.message, "error");
+    }
+  });
+
+  document.getElementById("refresh-button").addEventListener("click", load);
+  document.getElementById("toggle-button").addEventListener("click", async () => {
+    const turnOn = !state.enabled;
+    if (turnOn && !confirm("Увімкнути автокопіювання? Бот почне сам публікувати лоти на FunPay за чергою категорій.")) return;
+    try {
+      state = await requestJson("/api/auto-copy/enabled", { method: "PUT", body: { enabled: turnOn } });
+      render();
+      setMessage(stateMessage, turnOn ? "Автокопіювання увімкнено." : "Автокопіювання вимкнено.", "success");
+    } catch (error) {
+      setMessage(stateMessage, error.message, "error");
+    }
+  });
+
+  (async () => {
+    try {
+      marketDefaults = (await requestJson("/api/settings/market-filters")).filters || {};
+    } catch { marketDefaults = {}; }
+    await load();
+    resetAddForm();
+  })();
+
+  // Refresh only while the tab is visible and nothing is being edited.
+  setInterval(() => {
+    if (document.visibilityState === "visible" && openEditors.size === 0
+        && !document.getElementById("pacing-box").open) load();
+  }, 15000);
+</script>
+{% endblock %}

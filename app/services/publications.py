@@ -12,6 +12,7 @@ from app.db.models.publication import (
     PUBLICATION_MODE_AUTO,
     PUBLICATION_MODE_MANUAL,
 )
+from app.services.funpay_publisher import UNCERTAIN_PUBLISH_MARKER
 from app.services.drafts import get_readiness_errors
 
 
@@ -136,7 +137,8 @@ def retry_publication(
     publication.status = "pending"
     publication.attempts = 0
     publication.next_attempt_at = None
-    publication.error_message = None
+    if not (publication.error_message or "").startswith(UNCERTAIN_PUBLISH_MARKER):
+        publication.error_message = None
 
     try:
         db.commit()
@@ -250,6 +252,7 @@ def confirm_manual_publication(
     publication_id: int,
     offer_reference: str,
     find_offer=None,
+    verify_offer=None,
 ) -> Publication:
     """Link a manually placed offer.
 
@@ -259,9 +262,13 @@ def confirm_manual_publication(
 
     publication = get_publication(db, publication_id)
 
-    if publication.status != "manual":
+    uncertain_copy = (
+        publication.status == "failed"
+        and (publication.error_message or "").startswith(UNCERTAIN_PUBLISH_MARKER)
+    )
+    if publication.status != "manual" and not uncertain_copy:
         raise PublicationServiceError(
-            "Підтвердити можна лише завдання ручної публікації.",
+            "Підтвердити можна лише ручне завдання або невизначений результат копіювання.",
             409,
         )
 
@@ -284,6 +291,10 @@ def confirm_manual_publication(
     now = datetime.now(timezone.utc)
     note = None
 
+    if uncertain_copy and (find_offer is None or verify_offer is None):
+        raise PublicationServiceError(
+            "Для безпечної звірки потрібне підключення до FunPay.", 503
+        )
     if find_offer is None:
         note = "Ключ FunPay не налаштовано: наявність лота не перевірено."
     else:
@@ -293,6 +304,14 @@ def confirm_manual_publication(
                 f"Лота #{offer_id} немає серед твоїх лотів у цій категорії FunPay.",
                 422,
             )
+        if uncertain_copy and not verify_offer(node_id, offer):
+            raise PublicationServiceError(
+                f"Лот #{offer_id} належить акаунту й категорії, але його поля не збігаються "
+                "з даними невизначеної публікації.",
+                422,
+            )
+        if uncertain_copy:
+            note = "Невизначений результат вручну звірено: власний лот та його поля підтверджено."
         publication.offer_state = "active" if offer.is_active else "inactive"
         publication.offer_price = offer.price
         publication.offer_amount = offer.amount

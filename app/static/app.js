@@ -31,6 +31,23 @@ async function requestJson(url, options = {}) {
 }
 
 // Shows a status line; kind is "error", "success" or empty.
+// A red banner on every page when FunPay no longer accepts the saved key.
+async function showSessionBanner() {
+  const banner = document.getElementById("session-banner");
+  if (!banner) return;
+  try {
+    const response = await fetch("/api/settings/funpay/session");
+    const data = await response.json();
+    if (data.ok === false) {
+      banner.textContent = data.message;
+      banner.hidden = false;
+    }
+  } catch (error) {
+    // The banner is only a hint; the page works without it.
+  }
+}
+document.addEventListener("DOMContentLoaded", showSessionBanner);
+
 function setMessage(element, text, kind = "") {
   element.textContent = text;
   element.classList.toggle("is-error", kind === "error");

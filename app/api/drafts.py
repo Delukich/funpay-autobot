@@ -11,7 +11,9 @@ from sqlalchemy.orm import Session
 from app.api.deps import funpay_client
 from app.services.funpay_publisher import funpay_errors
 from app.services.offer_source import load_own_offer
-from app.services.gemini import GeminiError, rewrite_listing_text
+from app.services.ai_text import AITextError, rewrite_listing_text
+from app.services.app_settings import funpay_currency
+from app.services.drafts import delete_draft_with_history
 from app.api.schemas import SubcategoryResponse, serialize_subcategory
 from app.db.models import ListingDraft, ListingTemplate, Product, Publication
 from app.db.models.publication import PUBLICATION_ACTIVE_STATUSES
@@ -152,6 +154,9 @@ class DraftStatusUpdate(BaseModel):
 
 class DraftRewriteRequest(BaseModel):
     language: Literal["ru", "en"]
+    # Current (possibly unsaved) texts from the editor; the saved ones by default.
+    title: str | None = Field(default=None, max_length=200)
+    description: str | None = Field(default=None, max_length=20000)
 
 
 class DraftRewriteResponse(BaseModel):
@@ -179,6 +184,10 @@ class DraftRead(BaseModel):
     status: str
     readiness_errors: list[str]
     source_offer_id: int | None
+    # "competitor" (copied lot) or "own" (imported from my FunPay lot).
+    source_kind: str | None
+    # FunPay account currency (draft prices are always in it); None if unknown yet.
+    price_currency: str | None
     payment_msg: str | None
     payment_msg_en: str | None
     images: str | None
@@ -208,6 +217,8 @@ def serialize_draft(db: Session, draft: ListingDraft) -> DraftRead:
         status=draft.status,
         readiness_errors=get_readiness_errors(db, draft),
         source_offer_id=draft.source_offer_id,
+        source_kind=draft.source_kind,
+        price_currency=funpay_currency(db),
         payment_msg=draft.payment_msg,
         payment_msg_en=draft.payment_msg_en,
         images=draft.images,
@@ -402,6 +413,7 @@ def create_draft_from_own_offer(
     draft = ListingDraft(
         product_id=None,
         source_offer_id=source.own_offer.offer_id,
+        source_kind="own",
         title=title,
         description=description,
         title_en=field_value("fields[summary][en]") or None,
@@ -439,7 +451,7 @@ def rewrite_draft(
     if draft.status not in ("draft", "ready"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="????? ?????????? ????? ???? ??? ????????.",
+            detail="Опубліковану чернетку не можна переписати: зміни лот у розділі «Публікації».",
         )
 
     ensure_not_in_queue(db, draft)
@@ -450,11 +462,19 @@ def rewrite_draft(
     else:
         title = draft.title_en
         description = draft.description_en
+    if data.title is not None or data.description is not None:
+        title, description = data.title, data.description
+    if data.language == "en" and not ((title or "").strip() and (description or "").strip()):
+        # No English text yet: write the English version from the main one.
+        title, description = draft.title, draft.description
 
     if not title or not title.strip() or not description or not description.strip():
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="??? ??????? ???? ? ???????? ????? ????? ??? ?????.",
+            detail=(
+                "Для цієї мови немає заголовка або опису. "
+                "Спершу заповни їх і збережи чернетку."
+            ),
         )
 
     try:
@@ -463,7 +483,7 @@ def rewrite_draft(
             description=description,
             language=data.language,
         )
-    except GeminiError as error:
+    except AITextError as error:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(error),
@@ -551,17 +571,10 @@ def delete_draft(
 ):
     draft = get_draft_or_404(db, draft_id)
 
-    has_publications = db.scalar(
-        select(Publication.id).where(Publication.draft_id == draft.id).limit(1)
-    )
-    if has_publications is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Чернетку не можна видалити: для неї є завдання публікації.",
-        )
-
+    # Finished history (cancelled/failed attempts, offers already removed from
+    # FunPay) is deleted with the draft; live or unresolved offers block it.
     try:
-        db.delete(draft)
+        delete_draft_with_history(db, draft)
         db.commit()
     except SQLAlchemyError:
         db.rollback()

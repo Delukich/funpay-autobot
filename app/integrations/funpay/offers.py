@@ -44,11 +44,12 @@ STANDARD_FIELD_NAMES = {
 @dataclass
 class OfferFormField:
     name: str
-    kind: str  # "text", "textarea", "select" or "checkbox"
+    kind: str  # "text", "number", "textarea", "select" or "checkbox"
     label: str | None = None
     value: str = ""
     checked: bool = False
     options: list[tuple[str, str]] = field(default_factory=list)
+    required: bool = False
 
 
 @dataclass
@@ -173,6 +174,7 @@ class _OfferFormParser(HTMLParser):
                 name=attrs["name"],
                 kind="textarea",
                 label=self._last_label,
+                required="required" in attrs,
             )
             self.fields.append(self._textarea)
         elif tag == "select" and attrs.get("name"):
@@ -180,6 +182,7 @@ class _OfferFormParser(HTMLParser):
                 name=attrs["name"],
                 kind="select",
                 label=self._last_label,
+                required="required" in attrs,
             )
             self.fields.append(self._select)
         elif tag == "option" and self._select is not None:
@@ -202,7 +205,9 @@ class _OfferFormParser(HTMLParser):
             self.hidden[name] = attrs.get("value", "")
             return
 
-        kind = "checkbox" if input_type == "checkbox" else "text"
+        kind = "checkbox" if input_type == "checkbox" else (
+            "number" if input_type == "number" else "text"
+        )
         self.fields.append(
             OfferFormField(
                 name=name,
@@ -210,6 +215,7 @@ class _OfferFormParser(HTMLParser):
                 label=None if kind == "checkbox" else self._last_label,
                 value=attrs.get("value", ""),
                 checked="checked" in attrs,
+                required="required" in attrs,
             )
         )
         self._after_price = name == "price"

@@ -22,6 +22,8 @@ class ListingDraft(Base):
     source_offer_id: Mapped[int | None] = mapped_column(
         BigInteger(), nullable=True,
     )
+    # Where source_offer_id points: "competitor" (copied lot) or "own" (my lot).
+    source_kind: Mapped[str | None] = mapped_column(String(12), nullable=True)
 
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text)

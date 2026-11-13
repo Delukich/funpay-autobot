@@ -1,0 +1,51 @@
+"""Background loop that watches the originals of copied lots."""
+
+import asyncio
+import logging
+
+from app.core.config import settings
+from app.db.session import SessionLocal
+from app.integrations.funpay.client import FunPayClient
+from app.services import original_watch
+from app.services.notifications import notify
+
+logger = logging.getLogger(__name__)
+
+RATE_LIMIT_PAUSE_SECONDS = 15 * 60
+
+
+def _mode() -> str:
+    with SessionLocal() as db:
+        return original_watch.get_mode(db)
+
+
+def run_once(golden_key: str) -> original_watch.WatchResult:
+    with SessionLocal() as db, FunPayClient(golden_key) as client:
+        return original_watch.run_pass(db, client, notify)
+
+
+async def original_watch_loop() -> None:
+    if not settings.FUNPAY_GOLDEN_KEY:
+        logger.warning("FUNPAY_GOLDEN_KEY is not set: the original watch is not started.")
+        return
+    tick = max(30, settings.ORIGINAL_WATCH_TICK_SECONDS)
+    logger.info("Original watch loop started (idle until a mode is chosen in Settings).")
+    while True:
+        pause = tick
+        try:
+            # No FunPay session is opened while the watch is off.
+            if await asyncio.to_thread(_mode) != "off":
+                result = await asyncio.to_thread(run_once, settings.FUNPAY_GOLDEN_KEY)
+                if result.checked or result.notes:
+                    logger.info(
+                        "Original watch: checked %s, alive %s, suspect %s, gone %s, replaced %s%s",
+                        result.checked, result.alive, result.suspect, result.gone, result.replaced,
+                        f" ({'; '.join(result.notes)})" if result.notes else "",
+                    )
+                if result.rate_limited:
+                    pause = RATE_LIMIT_PAUSE_SECONDS
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Error in original watch cycle.")
+        await asyncio.sleep(pause)

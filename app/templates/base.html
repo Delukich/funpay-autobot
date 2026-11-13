@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{% block title %}{% endblock %} — FunPay AutoBot</title>
-    <link rel="stylesheet" href="/static/style.css" />
+    <link rel="stylesheet" href="{{ static_url('style.css') }}" />
   </head>
   <body>
     {% set nav_items = [
@@ -13,6 +13,7 @@
       ("/drafts", "drafts", "Чернетки"),
       ("/publications", "publications", "Публікації"),
       ("/market", "market", "Ринок"),
+      ("/auto-copy", "auto-copy", "Автокопіювання"),
       ("/settings", "settings", "Налаштування"),
     ] %}
     <aside class="app-sidebar">
@@ -26,6 +27,7 @@
     </aside>
 
     <main class="app-main">
+      <p id="session-banner" class="notice session-banner" role="alert" hidden></p>
       <header class="page-header">
         <div>
           <p class="eyebrow">{% block eyebrow %}{% endblock %}</p>
@@ -37,7 +39,7 @@
       {% block content %}{% endblock %}
     </main>
 
-    <script src="/static/app.js"></script>
+    <script src="{{ static_url('app.js') }}"></script>
     {% block scripts %}{% endblock %}
   </body>
 </html>

@@ -4,9 +4,8 @@
 {% block eyebrow %}Аналіз категорії{% endblock %}
 {% block lead %}
 <p class="lead">
-  Застосунок переглядає лоти інших продавців у категорії, рахує ціни й
-  дивиться, що є в найсильніших лотах. Новий лот збирається з даних
-  <strong>твого</strong> товару — чужі тексти не копіюються.
+  Застосунок переглядає лоти інших продавців у категорії та рахує ціни.
+  Для лота конкурента можна згенерувати оригінальний опис і одразу опублікувати власний лот.
 </p>
 {% endblock %}
 
@@ -160,7 +159,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/category-picker.js"></script>
+<script src="{{ static_url('category-picker.js') }}"></script>
 <script>
   const categoryMessage = document.getElementById("category-message");
   const analysisPanel = document.getElementById("analysis-panel");
@@ -268,14 +267,27 @@
     );
 
     document.getElementById("top-body").replaceChildren(
-      ...data.top_offers.map((offer) =>
-        el("tr", {},
+      ...data.top_offers.map((offer) => {
+        const copyButton = el("button", { type: "button", className: "btn-primary" }, "Копіювати та опублікувати");
+        copyButton.dataset.copyPublish = "";
+        copyButton.dataset.offerId = String(offer.offer_id);
+        const copyStatus = el("p", { className: "message", role: "status" });
+        copyStatus.dataset.copyStatus = "";
+        const previewButton = el("button", { type: "button", className: "btn-small" }, "Переглянути копію");
+        previewButton.dataset.previewCopy = String(offer.offer_id);
+        const action = el("td", {},
+          el("a", { href: offer.url, target: "_blank", rel: "noopener noreferrer" }, "Відкрити"),
+          el("div", { className: "actions" }, previewButton, copyButton),
+          copyStatus,
+        );
+        return el("tr", {},
           el("td", {}, offer.title),
           el("td", { className: "nowrap" }, formatMoney(offer.price, currency)),
           el("td", {}, `${offer.seller} · ${offer.rating ?? "—"}★ · ${offer.reviews} відгуків`),
           el("td", {}, [offer.online ? "онлайн" : null, offer.auto_delivery ? "автовидача" : null].filter(Boolean).join(", ") || "—"),
-          el("td", {}, el("a", { href: offer.url, target: "_blank", rel: "noopener noreferrer" }, "Відкрити")),
-        )),
+          action,
+        );
+      }),
     );
 
     renderParamFields(data.params);
@@ -337,6 +349,139 @@
     }
   }
   document.getElementById("refresh-button").addEventListener("click", () => analyze(true));
+  // ---------- Preview of a copy: source + AI text, publish exactly that ----------
+  function textEditor(label, values) {
+    const title = el("input", { value: values.title, maxLength: 200 });
+    const description = el("textarea", { rows: 8, value: values.description });
+    return {
+      element: el("fieldset", { className: "copy-language" }, el("legend", {}, label),
+        el("label", { className: "field" }, "Назва", title),
+        el("label", { className: "field" }, "Опис", description)),
+      read: () => ({ title: title.value.trim(), description: description.value.trim() }),
+    };
+  }
+
+  async function openCopyPreview(row, offerId) {
+    const next = row.nextElementSibling;
+    if (next && next.dataset.previewFor === offerId) { next.remove(); return; }
+    const cell = el("td", { colSpan: row.cells.length });
+    const previewRow = el("tr", { className: "copy-preview-row" }, cell);
+    previewRow.dataset.previewFor = offerId;
+    row.after(previewRow);
+    const categoryId = analysis.category_id;
+
+    async function generate() {
+      cell.replaceChildren(el("p", { className: "muted" }, "Завантажую лот конкурента й генерую текст через AI…"));
+      try {
+        const [source, rewrite] = await Promise.all([
+          requestJson(`/api/market/${categoryId}/offers/${offerId}/source`),
+          requestJson(`/api/market/${categoryId}/offers/${offerId}/rewrite`, { method: "POST" }),
+        ]);
+        render(source, rewrite);
+      } catch (error) {
+        cell.replaceChildren(el("p", { className: "message is-error" }, error.message),
+          el("div", { className: "actions" }, retryButton(), closeButton()));
+      }
+    }
+    function retryButton() {
+      const button = el("button", { type: "button", className: "btn-small" }, "Згенерувати ще раз");
+      button.addEventListener("click", generate);
+      return button;
+    }
+    function closeButton() {
+      const button = el("button", { type: "button", className: "btn-small" }, "Закрити");
+      button.addEventListener("click", () => previewRow.remove());
+      return button;
+    }
+
+    function render(source, rewrite) {
+      const params = Object.entries(source.detail.params || {})
+        .filter(([label]) => !/опис|description/i.test(label))
+        .map(([label, value]) => `${label}: ${value}`).join(" · ");
+      const original = el("div", { className: "copy-original" },
+        el("h4", {}, "Оригінал конкурента"),
+        el("p", {}, el("strong", {}, source.market.title)),
+        params ? el("p", { className: "muted" }, params) : null,
+        source.detail.images.length
+          ? el("p", { className: "message" },
+              `📷 ${source.detail.images.length} фото з оригіналу буде перенесено до нового лота.`)
+          : null,
+        el("p", { className: "muted" },
+          `Ціна ${formatMoney(source.market.price, source.market.currency || "")}` +
+          (source.market.amount ? ` · наявність ${source.market.amount}` : "")),
+        el("pre", { className: "copy-text" },
+          [source.detail.short_description, source.detail.description].filter(Boolean).join("\n\n")),
+      );
+      const ru = textEditor("Твій лот — російською", rewrite.ru);
+      const en = textEditor("Твій лот — англійською", rewrite.en);
+      const status = el("p", { className: "message", role: "status" });
+      const publish = el("button", { type: "button", className: "btn-primary" }, "Опублікувати цей текст");
+      publish.addEventListener("click", async () => {
+        const body = { ru: ru.read(), en: en.read() };
+        if (!body.ru.title || !body.ru.description || !body.en.title || !body.en.description) {
+          setMessage(status, "Заповни назву й опис обома мовами.", "error");
+          return;
+        }
+        if (!confirm(`Опублікувати на FunPay лот «${body.ru.title}» за ` +
+          `${formatMoney(source.market.price, source.market.currency || "")}? Лот одразу стане активним.`)) return;
+        publish.disabled = true;
+        setMessage(status, "Публікую лот…");
+        try {
+          const result = await requestJson(
+            `/api/market/${categoryId}/offers/${offerId}/copy-publish`, { method: "POST", body });
+          status.replaceChildren(`Опубліковано лот #${result.offer_id}. `,
+            result.url ? el("a", { href: result.url, target: "_blank", rel: "noopener noreferrer" }, "Відкрити власний лот") : "");
+          status.className = "message is-success";
+        } catch (error) {
+          setMessage(status, error.message, "error");
+          publish.disabled = false;
+        }
+      });
+      cell.replaceChildren(
+        el("div", { className: "copy-preview" },
+          original,
+          el("div", { className: "copy-generated" },
+            el("h4", {}, "Текст твого лота (можна змінити)"), ru.element, en.element)),
+        el("p", { className: "field-hint" },
+          "Параметри категорії, ціна та фото переносяться з оригіналу автоматично."),
+        el("div", { className: "actions" }, publish, retryButton(), closeButton()),
+        status,
+      );
+    }
+    await generate();
+  }
+
+  document.getElementById("top-body").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-preview-copy]");
+    if (!button || !analysis) return;
+    openCopyPreview(button.closest("tr"), button.dataset.previewCopy);
+  });
+
+  document.getElementById("top-body").addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-copy-publish]");
+    if (!button || !analysis) return;
+    const row = button.closest("tr");
+    const output = row.querySelector("[data-copy-status]");
+    const offer = analysis.top_offers.find((item) => String(item.offer_id) === button.dataset.offerId);
+    const priceText = offer ? formatMoney(offer.price, analysis.currency || "") : "";
+    if (!confirm(
+      `Опублікувати на FunPay власний лот — копію «${offer ? offer.title : button.dataset.offerId}»` +
+      (priceText ? ` за ${priceText}` : "") + "? AI перепише текст, лот одразу стане активним."
+    )) return;
+    button.disabled = true;
+    setMessage(output, "Генеруємо тексти через AI, готуємо параметри й публікуємо лот…");
+    try {
+      const result = await requestJson(`/api/market/${analysis.category_id}/offers/${button.dataset.offerId}/copy-publish`, { method: "POST" });
+      output.replaceChildren();
+      output.className = "message success";
+      output.append(document.createTextNode(`Опубліковано лот #${result.offer_id}. `));
+      if (result.url) output.append(el("a", { href: result.url, target: "_blank", rel: "noopener noreferrer" }, "Відкрити власний лот"));
+      if (result.reused) output.append(document.createTextNode(" (раніше створена публікація)"));
+    } catch (error) {
+      setMessage(output, error.message, "error");
+      button.disabled = false;
+    }
+  });
   document.getElementById("save-default-button").addEventListener("click", async () => {
     try {
       await requestJson("/api/settings/market-category", { method: "PUT", body: { category_id: picker.value } });

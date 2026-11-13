@@ -1,4 +1,5 @@
-﻿import logging
+import logging
+import time
 from decimal import Decimal
 from typing import Literal
 
@@ -6,6 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
+from app.services.ai_text import AITextError, rewrite_listing_bilingual
 from app.api.deps import funpay_client
 from app.db.models import Product
 from app.db.session import get_db
@@ -17,6 +20,8 @@ from app.services.market import (
     suggest_listing,
 )
 from app.services.offer_source import load_source_offer
+from app.services.competitor_copy import copy_and_publish_source_offer
+from app.services.pricing import seller_price_for
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +66,7 @@ class SourceMarketOfferRead(BaseModel):
     url: str
     title: str
     price: Decimal | None
+    amount: str | None = None
     currency: str | None
     seller: str
     seller_id: str | None
@@ -90,6 +96,34 @@ class SourceOfferRead(BaseModel):
     category: str
     market: SourceMarketOfferRead
     detail: SourceDetailRead
+    # Price for our copy so buyers see the competitor's price (None if FunPay
+    # could not calculate it right now).
+    seller_price: Decimal | None = None
+
+class SourceOfferRewriteRead(BaseModel):
+    offer_id: int
+    original_title: str
+    ru: dict[str, str]
+    en: dict[str, str]
+
+
+class ListingTextIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1, max_length=20000)
+
+
+class CopyPublishRequest(BaseModel):
+    # Texts reviewed in "Переглянути копію"; omitted = AI generates them now.
+    ru: ListingTextIn
+    en: ListingTextIn
+
+
+class CompetitorPublishRead(BaseModel):
+    publication_id: int
+    offer_id: int | None
+    url: str | None
+    status: str
+    reused: bool = False
 
 
 class OfferFilterRead(BaseModel):
@@ -183,8 +217,15 @@ def get_source_offer(
 
     with funpay_client() as client, funpay_errors():
         source = load_source_offer(db, client, category_id, offer_id)
+        try:
+            seller_price = seller_price_for(
+                client, source.node_id, source.market.price, source.market.currency
+            )
+        except Exception:
+            seller_price = None
 
     return SourceOfferRead(
+        seller_price=seller_price,
         category_id=source.category_id,
         node_id=source.node_id,
         game=source.game,
@@ -192,6 +233,25 @@ def get_source_offer(
         market=SourceMarketOfferRead.model_validate(source.market, from_attributes=True),
         detail=SourceDetailRead.model_validate(source.detail, from_attributes=True),
     )
+
+
+@router.post(
+    "/{category_id}/offers/{offer_id}/copy-publish",
+    response_model=CompetitorPublishRead,
+)
+def copy_publish_offer(
+    category_id: int,
+    offer_id: int,
+    data: CopyPublishRequest | None = None,
+    db: Session = Depends(get_db),
+):
+    """Publish the user's own lot adapted from a competitor offer.
+
+    With a body, the reviewed texts are published as they are (no new AI call).
+    """
+    texts = data.model_dump() if data is not None else None
+    with funpay_client() as client, funpay_errors():
+        return copy_and_publish_source_offer(db, client, category_id, offer_id, texts)
 
 
 @router.post("/{category_id}/analysis", response_model=MarketAnalysisRead)
@@ -222,10 +282,78 @@ def suggest(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не знайдено.")
 
     analysis = load_analysis(db, category_id, filters=data.filters.to_filter())
-    return suggest_listing(
+    suggestion = suggest_listing(
         analysis,
         product,
         data.params,
         price_strategy=data.price_strategy,
         auto_delivery=data.auto_delivery,
+    )
+    if data.price_strategy != "product" and suggestion.price:
+        # Market prices are buyer prices (with FunPay's fee); the lot needs the
+        # seller price that buyers will see as the recommended one.
+        buyer_target = suggestion.price
+        with funpay_client() as client, funpay_errors():
+            suggestion.price = seller_price_for(
+                client, analysis.node_id, buyer_target, analysis.currency
+            )
+        suggestion.notes.insert(0,
+            f"Ціна {suggestion.price} — твоя ціна у формі FunPay; покупці побачать "
+            f"≈{buyer_target} разом із комісією FunPay, як у конкурентів.")
+    return suggestion
+
+
+@router.post(
+    "/{category_id}/offers/{offer_id}/rewrite",
+    response_model=SourceOfferRewriteRead,
+)
+def rewrite_source_offer(
+    category_id: int,
+    offer_id: int,
+    db: Session = Depends(get_db),
+):
+    """Rewrite another seller's offer locally without modifying the source."""
+
+    with funpay_client() as client, funpay_errors():
+        source = load_source_offer(db, client, category_id, offer_id)
+
+    description = "\n\n".join(
+        part for part in (
+            source.detail.short_description,
+            source.detail.description,
+        )
+        if part.strip()
+    )
+
+    if not source.market.title.strip() or not description.strip():
+        raise HTTPException(
+            status_code=422,
+            detail="У вихідному оголошенні недостатньо тексту для переробки.",
+        )
+
+    source_data = {
+        "category": source.category,
+        "game": source.game,
+        **source.detail.params,
+    }
+
+    try:
+        texts = rewrite_listing_bilingual(
+            source.market.title,
+            description,
+            source_data,
+            deadline=time.monotonic() + settings.AI_TOTAL_TIMEOUT_SECONDS,
+        )
+        ru, en = texts["ru"], texts["en"]
+    except AITextError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=str(exc),
+        ) from exc
+
+    return SourceOfferRewriteRead(
+        offer_id=offer_id,
+        original_title=source.market.title,
+        ru=ru,
+        en=en,
     )

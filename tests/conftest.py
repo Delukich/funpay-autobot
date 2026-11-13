@@ -7,6 +7,17 @@ from sqlalchemy.pool import StaticPool
 from app.db.models import FunPayCategory
 from app.db.session import Base, get_db
 from app.main import app
+from app.services import funpay_session, publish_pacing
+
+
+@pytest.fixture(autouse=True)
+def clean_publish_pacing():
+    # Offer saves recorded in one test must not pace the next one.
+    publish_pacing.reset()
+    funpay_session.reset()
+    yield
+    publish_pacing.reset()
+    funpay_session.reset()
 
 
 @pytest.fixture

@@ -7,6 +7,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db.models import AppSettings
+from app.services import funpay_session
+from app.services.publish_pacing import limits as publish_limits
 from app.db.session import get_db
 
 from app.core.config import settings
@@ -71,6 +73,12 @@ def update_commission(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Не вдалося зберегти налаштування комісії.",
         ) from None
+@router.get("/funpay/session")
+def get_funpay_session():
+    """Last known login state of the FunPay session (no request to FunPay)."""
+    return funpay_session.status()
+
+
 @router.get("/funpay/status")
 def get_funpay_status():
     if not settings.FUNPAY_GOLDEN_KEY:
@@ -85,6 +93,7 @@ def get_funpay_status():
     try:
         with FunPayClient(settings.FUNPAY_GOLDEN_KEY) as client:
             account = client.get_account_info()
+        funpay_session.record(account.authenticated)
 
         return {
             "configured": True,
@@ -167,10 +176,18 @@ def update_market_filters(data: OfferFilterRead, db: Session = Depends(get_db)):
 
 
 @router.get("/background")
-def get_background_status():
-    """Which background jobs run (configured in .env, read at startup)."""
+def get_background_status(db: Session = Depends(get_db)):
+    """Which background jobs run (.env ones are read at startup)."""
+
+    pacing = publish_limits(db)
 
     return {
+        "auto_copy": get_or_create_settings(db).auto_copy_enabled,
+        "pacing": {
+            "min_delay_seconds": round(pacing.min_delay_seconds),
+            "max_delay_seconds": round(pacing.max_delay_seconds),
+            "daily_limit": pacing.daily_limit,
+        },
         "publication_worker": settings.PUBLICATION_WORKER_ENABLED,
         "monitor": settings.MONITOR_ENABLED,
         "monitor_interval_minutes": settings.MONITOR_INTERVAL_MINUTES,

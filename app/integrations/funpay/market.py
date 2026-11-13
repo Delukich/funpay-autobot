@@ -27,6 +27,7 @@ class MarketOffer:
     url: str
     title: str = ""
     price: Decimal | None = None
+    amount: str | None = None
     currency: str | None = None
     seller: str = ""
     seller_id: str | None = None
@@ -61,6 +62,7 @@ class _CategoryPageParser(HTMLParser):
         "tc-desc-text": "title",
         "media-user-name": "seller",
         "rating-mini-count": "reviews",
+        "tc-amount": "amount",
         "unit": "currency",
         "tc-server": "server",
         "tc-side": "side",
@@ -76,7 +78,10 @@ class _CategoryPageParser(HTMLParser):
         self._capture: tuple[str, list[str], int] | None = None
         self._depth = 0
         self._filter_id: str | None = None
+        self._filter_depth = 0
         self._label: list[str] | None = None
+        # (tag, value, text parts) of a filter <option>/<button> being read.
+        self._choice: tuple[str, str, list[str]] | None = None
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -91,8 +96,17 @@ class _CategoryPageParser(HTMLParser):
 
             if tag == "div" and "lot-field" in classes and attrs.get("data-id"):
                 self._filter_id = attrs["data-id"]
-            elif tag == "label" and self._filter_id and "control-label" in classes:
+                self._filter_depth = 1
+            elif self._filter_id is None:
+                pass
+            elif tag == "div":
+                self._filter_depth += 1
+            elif tag == "label" and "control-label" in classes:
                 self._label = []
+            elif tag in ("option", "button") and "value" in attrs:
+                # Select filters name themselves with an empty placeholder
+                # option; options and radio buttons map values to visible text.
+                self._choice = (tag, attrs.get("value") or "", [])
             return
 
         if self._offer.seller_id is None:
@@ -138,15 +152,29 @@ class _CategoryPageParser(HTMLParser):
             self._capture[1].append(data)
         elif self._label is not None:
             self._label.append(data)
+        elif self._choice is not None:
+            self._choice[2].append(data)
 
     def handle_endtag(self, tag):
         if self._offer is None:
             if tag == "label" and self._label is not None:
                 text = _clean(self._label)
                 if text:
-                    self.labels.setdefault(self._filter_id, text)
+                    # An explicit label beats a select placeholder.
+                    self.labels[self._filter_id] = text
                 self._label = None
-                self._filter_id = None
+            elif self._choice is not None and tag == self._choice[0]:
+                _, value, parts = self._choice
+                self._choice = None
+                text = _clean(parts)
+                if text and value:
+                    self.value_labels.setdefault(self._filter_id, {}).setdefault(value, text)
+                elif text and tag == "option":
+                    self.labels.setdefault(self._filter_id, text)
+            elif tag == "div" and self._filter_id is not None:
+                self._filter_depth -= 1
+                if self._filter_depth == 0:
+                    self._filter_id = None
             return
 
         if tag in ("div", "span"):
@@ -164,6 +192,8 @@ class _CategoryPageParser(HTMLParser):
         offer = self._offer
         if target == "reviews":
             offer.reviews = int(text) if text.isdigit() else 0
+        elif target == "amount":
+            offer.amount = text or None
         elif target in ("server", "side"):
             value = offer.params.get(target)
             if value and text:

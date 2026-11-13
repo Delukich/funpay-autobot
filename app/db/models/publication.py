@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Numeric, String, Text, func, text
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, JSON, Numeric, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -65,6 +65,20 @@ class Publication(Base):
     funpay_offer_id: Mapped[int | None] = mapped_column(
         BigInteger, nullable=True, index=True
     )
+    # Watching the competitor offer this copy was made from (see
+    # app/services/original_watch.py): alive | suspect (missing once) | gone.
+    original_state: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    original_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    original_next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Consecutive checks in which FunPay answered "offer not found".
+    original_gone_checks: Mapped[int] = mapped_column(default=0, server_default="0")
+    # Set when this offer was deleted because its original disappeared.
+    replaced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The new offer published in its place (recorded before the old one is
+    # deleted, so a retry never publishes a second replacement).
+    replaced_by_offer_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Own offer IDs present before an uncertain competitor-copy save attempt.
+    source_offer_snapshot: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
     funpay_node_id: Mapped[int | None] = mapped_column(nullable=True)
     offer_state: Mapped[str | None] = mapped_column(String(20), nullable=True)
     offer_price: Mapped[Decimal | None] = mapped_column(

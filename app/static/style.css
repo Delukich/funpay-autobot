@@ -165,7 +165,8 @@ select,
 textarea {
     width: 100%;
     min-width: 0;
-    min-height: 42px;
+    /* Same height for text inputs and selects so rows line up. */
+    min-height: 46px;
     padding: 10px 12px;
     color: var(--text);
     font: inherit;
@@ -217,6 +218,9 @@ label {
     display: grid;
     gap: 6px;
     min-width: 0;
+    /* Keep label + control at their natural height when a neighbour in the
+       same form row is taller (e.g. has a hint): no stretched selects. */
+    align-content: start;
 }
 
 .field-hint {
@@ -293,6 +297,26 @@ button:disabled {
     min-height: 32px;
     padding: 4px 10px;
     font-size: 14px;
+}
+
+/* A link that looks like a regular button (navigation, not an action). */
+.button-link {
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 14px;
+    color: #f8fafc;
+    text-decoration: none;
+    background: var(--control);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+}
+
+.button-link:hover {
+    background: var(--control-hover);
+}
+
+.button-link.btn-small {
+    padding: 4px 10px;
 }
 
 .actions {
@@ -805,4 +829,180 @@ button:disabled {
     .welcome {
         padding: 22px;
     }
+}
+
+/* Auto-copy page. */
+.steps {
+  margin: 0 0 1rem;
+  padding-left: 1.25rem;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+.steps strong {
+  color: var(--text);
+}
+.queue-list {
+  display: grid;
+  gap: 0.75rem;
+}
+.queue-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-large);
+  background: var(--surface-raised);
+  padding: 0.9rem 1rem;
+  display: grid;
+  gap: 0.55rem;
+}
+.queue-card.is-disabled {
+  opacity: 0.7;
+}
+.queue-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.queue-card-head h3 {
+  margin: 0;
+  font-size: 1rem;
+  flex: 1 1 12rem;
+}
+.queue-number {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: var(--control);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.queue-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.queue-progress {
+  flex: 1 1 10rem;
+  max-width: 20rem;
+  height: 0.5rem;
+  accent-color: var(--chart-bar);
+}
+.queue-criteria {
+  margin: 0;
+  color: var(--text-muted);
+}
+.queue-criteria strong {
+  color: var(--text);
+}
+.queue-details {
+  font-size: 0.9rem;
+  display: grid;
+  gap: 0.15rem;
+}
+.queue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.queue-actions button {
+  white-space: nowrap;
+}
+.queue-panel {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+  display: grid;
+  gap: 0.6rem;
+}
+.criteria-form {
+  display: grid;
+  gap: 0.75rem;
+}
+.badge-inline {
+  margin-left: 0.4rem;
+}
+.table .row-muted td {
+  color: var(--text-subtle);
+}
+
+/* Market: preview of a competitor copy. */
+.copy-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 1rem;
+}
+.copy-preview h4 {
+  margin: 0 0 0.5rem;
+}
+.copy-text {
+  white-space: pre-wrap;
+  font: inherit;
+  margin: 0;
+  max-height: 22rem;
+  overflow: auto;
+  padding: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--input-bg);
+}
+.copy-generated {
+  display: grid;
+  gap: 0.75rem;
+}
+.copy-language {
+  display: grid;
+  gap: 0.5rem;
+}
+.ai-rewrite .actions {
+  margin-bottom: 0.25rem;
+}
+@media (max-width: 850px) {
+  .copy-preview {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pacing-box {
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+.pacing-box summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.pacing-box[open] summary {
+  margin-bottom: 0.5rem;
+}
+
+/* Overview: «Знайти оригінал». */
+.search-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+.search-row input {
+  /* The global `width: 100%` must not push the button out of the row. */
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.search-row button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
+  .search-row {
+    flex-direction: column;
+  }
+}
+.original-list {
+  display: grid;
+  gap: 0.75rem;
+}
+.original-details:empty {
+  display: none;
 }

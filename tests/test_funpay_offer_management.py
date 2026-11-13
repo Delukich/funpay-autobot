@@ -211,3 +211,13 @@ def test_api_delete_offer_allows_publishing_again(client, published, fake_funpay
 
     queued = client.post("/api/publications", json={"draft_id": published["draft"]})
     assert queued.status_code == 201
+
+
+def test_update_refuses_amount_in_category_without_quantity():
+    from dataclasses import replace
+    form = existing_form()
+    form = replace(form, fields=[f for f in form.fields if f.name != "amount"])
+    client = FakeClient(form=form)
+    with pytest.raises(PermanentPublishError, match="немає кількості"):
+        update_offer(client, 44, 80951666, OfferChanges(amount=5))
+    assert client.saved is None

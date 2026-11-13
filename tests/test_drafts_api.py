@@ -1,3 +1,5 @@
+import pytest
+from sqlalchemy import select
 from decimal import Decimal
 
 from app.db.models import FunPayCategory, Publication
@@ -130,18 +132,50 @@ def test_publication_rechecks_readiness(client, product, catalog, api_session_fa
     assert response.status_code == 422
 
 
-def test_draft_with_publication_cannot_be_deleted(client, product, api_session_factory):
+@pytest.mark.parametrize("publication, deletable", [
+    ({"status": "cancelled"}, True),
+    ({"status": "failed", "error_message": "Помилка FunPay"}, True),
+    ({"status": "published", "funpay_offer_id": 5, "offer_state": "deleted"}, True),
+    ({"status": "published", "funpay_offer_id": 5, "offer_state": "missing"}, True),
+    ({"status": "pending"}, False),
+    ({"status": "processing"}, False),
+    ({"status": "manual"}, False),
+    ({"status": "published", "funpay_offer_id": 5, "offer_state": "active"}, False),
+    ({"status": "published", "funpay_offer_id": 5, "offer_state": None}, False),
+    ({"status": "failed", "error_message": "[FUNPAY_RESULT_UNCERTAIN] x"}, False),
+])
+def test_draft_delete_keeps_only_live_or_unresolved_publications(
+    client, product, api_session_factory, publication, deletable
+):
     draft = create_draft(client, product)
-
     with api_session_factory() as db:
-        db.add(Publication(draft_id=draft["id"], status="failed"))
+        db.add(Publication(draft_id=draft["id"], **publication))
         db.commit()
 
     response = client.delete(f"/api/drafts/{draft['id']}")
-    assert response.status_code == 409
 
-    other = create_draft(client, product)
-    assert client.delete(f"/api/drafts/{other['id']}").status_code == 204
+    if deletable:
+        assert response.status_code == 204
+        with api_session_factory() as db:
+            assert db.scalars(select(Publication)).all() == []
+    else:
+        assert response.status_code == 409
+        assert response.json()["detail"]
+        assert client.get(f"/api/drafts/{draft['id']}").status_code == 200
+
+
+def test_draft_with_mixed_history_is_blocked_by_live_offer(client, product, api_session_factory):
+    draft = create_draft(client, product)
+    with api_session_factory() as db:
+        db.add_all([
+            Publication(draft_id=draft["id"], status="cancelled"),
+            Publication(draft_id=draft["id"], status="published", funpay_offer_id=9,
+                        offer_state="active"),
+        ])
+        db.commit()
+    response = client.delete(f"/api/drafts/{draft['id']}")
+    assert response.status_code == 409
+    assert "#9" in response.json()["detail"]
 
 
 def test_catalog_stats(client, catalog):
@@ -228,6 +262,7 @@ def test_create_draft_from_own_offer(client, catalog, monkeypatch):
     draft = response.json()
 
     assert draft["source_offer_id"] == 123
+    assert draft["source_kind"] == "own"
     assert draft["title"] == "Акаунт рівня 90"
     assert draft["title_en"] == "Level 90 account"
     assert draft["description"] == "Повний доступ"
@@ -455,24 +490,37 @@ def test_rewrite_draft_in_english_uses_english_fields(
     ]
 
 
-def test_rewrite_draft_rejects_missing_english_text(
+def test_rewrite_draft_english_is_written_from_main_text_when_missing(
     client, product, monkeypatch
 ):
     draft = create_draft(client, product)
+    calls = []
 
-    def fail_if_called(*args, **kwargs):
-        raise AssertionError("Gemini не повинен викликатися")
+    def fake_rewrite(title, description, language):
+        calls.append((title, description, language))
+        return {"title": "EN title", "description": "EN description"}
 
-    monkeypatch.setattr(
-        drafts_api, "rewrite_listing_text", fail_if_called
-    )
+    monkeypatch.setattr(drafts_api, "rewrite_listing_text", fake_rewrite)
 
-    response = client.post(
-        f"/api/drafts/{draft['id']}/rewrite",
-        json={"language": "en"},
-    )
+    response = client.post(f"/api/drafts/{draft['id']}/rewrite", json={"language": "en"})
 
-    assert response.status_code == 422
+    assert response.status_code == 200
+    assert calls == [(draft["title"], draft["description"], "en")]
+
+
+def test_rewrite_draft_uses_unsaved_editor_text(client, product, monkeypatch):
+    draft = create_draft(client, product)
+    calls = []
+
+    def fake_rewrite(title, description, language):
+        calls.append((title, description))
+        return {"title": "T", "description": "D"}
+
+    monkeypatch.setattr(drafts_api, "rewrite_listing_text", fake_rewrite)
+    response = client.post(f"/api/drafts/{draft['id']}/rewrite",
+                           json={"language": "ru", "title": "Новий", "description": "Текст з форми"})
+    assert response.status_code == 200
+    assert calls == [("Новий", "Текст з форми")]
 
 
 def test_rewrite_draft_rejects_unsupported_language(client, product):
@@ -496,7 +544,7 @@ def test_rewrite_draft_rejects_queued_draft(
         db.commit()
 
     def fail_if_called(*args, **kwargs):
-        raise AssertionError("Gemini не повинен викликатися")
+        raise AssertionError("локальна модель не повинна викликатися")
 
     monkeypatch.setattr(
         drafts_api, "rewrite_listing_text", fail_if_called
@@ -510,13 +558,13 @@ def test_rewrite_draft_rejects_queued_draft(
     assert response.status_code == 409
 
 
-def test_rewrite_draft_returns_502_on_gemini_error(
+def test_rewrite_draft_returns_502_on_local_ai_error(
     client, product, monkeypatch
 ):
     draft = create_draft(client, product)
 
     def fail_rewrite(*args, **kwargs):
-        raise drafts_api.GeminiError("Помилка Gemini")
+        raise drafts_api.AITextError("Помилка Ollama")
 
     monkeypatch.setattr(
         drafts_api, "rewrite_listing_text", fail_rewrite
@@ -528,4 +576,4 @@ def test_rewrite_draft_returns_502_on_gemini_error(
     )
 
     assert response.status_code == 502
-    assert response.json()["detail"] == "Помилка Gemini"
+    assert response.json()["detail"] == "Помилка Ollama"

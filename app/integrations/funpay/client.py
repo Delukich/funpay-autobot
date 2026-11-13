@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from html.parser import HTMLParser
 import json
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -55,6 +56,8 @@ class FunPayClient:
     """
 
     BASE_URL = "https://funpay.com/"
+    MAX_OFFER_IMAGE_BYTES = 8 * 1024 * 1024
+    MAX_OFFER_IMAGES = 10
 
     def __init__(
         self,
@@ -167,6 +170,29 @@ class FunPayClient:
 
         return parse_own_offers(self._get_page(f"{self.BASE_URL}lots/{node_id}/trade"))
 
+    def calc_buyer_prices(self, node_id: int, price) -> list[dict]:
+        """FunPay's own calculator: what buyers pay for `price` (with FunPay's fee).
+
+        Read-only; it fills the "Ціна для покупця" table of the offer form.
+        Returns [{"name": payment method, "price": "8.10", "unit": "€"}, ...].
+        """
+        response = self.http.post(
+            f"{self.BASE_URL}lots/calc",
+            data={"nodeId": node_id, "price": str(price)},
+            headers={
+                "X-Requested-With": "XMLHttpRequest",
+                "Referer": self.offer_edit_url(node_id),
+            },
+        )
+        response.raise_for_status()
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise FunPayPageError("FunPay повернув не JSON на розрахунок ціни.") from exc
+        if not isinstance(data, dict) or data.get("error") or not isinstance(data.get("methods"), list):
+            raise FunPayPageError("FunPay не розрахував ціну для покупця.")
+        return [item for item in data["methods"] if isinstance(item, dict)]
+
     def get_category_page(self, node_id: int) -> str:
         """Public page of a lots subcategory with other sellers' offers.
 
@@ -180,10 +206,90 @@ class FunPayClient:
             raise ValueError("Offer ID must be a positive integer.")
         return f"{self.BASE_URL}uk/lots/offer?id={offer_id}"
 
+    def probe_offer(self, offer_id: int) -> tuple[int, str]:
+        """HTTP status and body of an offer page, without raising on 4xx/5xx."""
+        response = self.http.get(self.offer_detail_url(offer_id))
+        return response.status_code, response.text
+
     def get_offer_detail(self, offer_id: int) -> OfferDetail:
         """Load and parse another seller's offer detail page (read-only)."""
         html = self._get_page(self.offer_detail_url(offer_id))
         return parse_offer_detail(html)
+
+    @staticmethod
+    def _offer_image_type(data: bytes) -> tuple[str, str]:
+        """Identify supported raster formats from their bytes, not URL metadata."""
+        if data.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg", ".jpg"
+        if data.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png", ".png"
+        if data.startswith((b"GIF87a", b"GIF89a")):
+            return "image/gif", ".gif"
+        if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            return "image/webp", ".webp"
+        raise FunPayPageError("Формат фото конкурента не підтримується для копіювання.")
+
+    @staticmethod
+    def _validate_source_image_url(url: str) -> None:
+        try:
+            parsed = urlsplit(url)
+            host = (parsed.hostname or "").casefold().rstrip(".")
+            valid_host = host == "funpay.com" or host.endswith(".funpay.com") \
+                or host == "sfunpay.com" or host.endswith(".sfunpay.com")
+            valid_port = parsed.port in (None, 443)
+        except ValueError:
+            valid_host = valid_port = False
+            parsed = None
+        if parsed is None or parsed.scheme != "https" or not valid_host or not valid_port:
+            raise FunPayPageError("Посилання на фото конкурента не є безпечним посиланням FunPay.")
+
+    def _download_offer_image(self, url: str) -> tuple[bytes, str, str]:
+        """Download a bounded image without sending the authenticated cookie."""
+        self._validate_source_image_url(url)
+        # This separate client intentionally has no golden_key cookie.
+        with httpx.Client(timeout=self._timeout, follow_redirects=False,
+                          headers={"User-Agent": "Mozilla/5.0"}, transport=self._transport) as http:
+            with http.stream("GET", url) as response:
+                response.raise_for_status()
+                chunks = bytearray()
+                for chunk in response.iter_bytes():
+                    chunks.extend(chunk)
+                    if len(chunks) > self.MAX_OFFER_IMAGE_BYTES:
+                        raise FunPayPageError("Фото конкурента завелике для безпечного копіювання.")
+        data = bytes(chunks)
+        content_type, extension = self._offer_image_type(data)
+        return data, content_type, extension
+
+    def copy_offer_images(self, image_urls: list[str], node_id: int) -> str | None:
+        """Upload competitor images to our FunPay session and return form IDs."""
+        if not image_urls:
+            return None
+        if len(image_urls) > self.MAX_OFFER_IMAGES:
+            raise FunPayPageError("У лоті більше фото, ніж можна безпечно перенести.")
+        image_ids = []
+        for index, url in enumerate(image_urls, start=1):
+            data, content_type, extension = self._download_offer_image(url)
+            response = self.http.post(
+                f"{self.BASE_URL}file/addOfferImage",
+                data={"file_id": "0"},
+                files={"file": (f"image-{index}{extension}", data, content_type)},
+                headers={
+                    "Accept": "*/*",
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Referer": self.offer_edit_url(node_id),
+                },
+            )
+            response.raise_for_status()
+            try:
+                result = response.json()
+                image_id = result.get("fileId") if isinstance(result, dict) else None
+                image_id = str(image_id)
+                if not image_id.isdigit() or int(image_id) <= 0:
+                    raise ValueError("invalid image ID")
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise FunPayPageError("FunPay не повернув коректний ID завантаженого фото.") from exc
+            image_ids.append(image_id)
+        return ",".join(image_ids)
 
     def get_balance_page(self) -> str:
         return self._get_page(f"{self.BASE_URL}account/balance")

@@ -26,8 +26,13 @@ def load_source_offer(
     client: FunPayClient,
     category_id: int,
     offer_id: int,
+    page=None,
 ) -> SourceOffer:
-    """Load a complete source offer from a FunPay category."""
+    """Load a complete source offer from a FunPay category.
+
+    `page` is an already parsed category page to reuse (fewer FunPay requests);
+    when the offer is not on it, a fresh page is loaded.
+    """
 
     if isinstance(offer_id, bool) or not isinstance(offer_id, int) or offer_id <= 0:
         raise ServiceError("Некоректний ID оголошення.", 422)
@@ -38,12 +43,15 @@ def load_source_offer(
         raise ServiceError(str(exc), 404) from exc
 
     node_id = item.subcategory.funpay_id
-    page = parse_category_page(client.get_category_page(node_id))
-
-    market_offer = next(
-        (offer for offer in page.offers if offer.offer_id == offer_id),
-        None,
-    )
+    market_offer = None
+    if page is not None:
+        market_offer = next((o for o in page.offers if o.offer_id == offer_id), None)
+    if market_offer is None:
+        page = parse_category_page(client.get_category_page(node_id))
+        market_offer = next(
+            (offer for offer in page.offers if offer.offer_id == offer_id),
+            None,
+        )
 
     if market_offer is None:
         raise ServiceError(

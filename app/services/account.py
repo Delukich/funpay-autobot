@@ -10,6 +10,8 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services import funpay_session
+from app.services.app_settings import remember_funpay_currency
 from app.db.models import FunPayOrder, Publication
 from app.db.models.publication import (
     OFFER_STATE_ACTIVE,
@@ -90,11 +92,15 @@ def sync_orders(
     return OrdersSyncResult(seen=len(sales), new=new, new_paid=new_paid, baseline=baseline)
 
 
+# Pause between the monitor's "my offers" pages (one per category).
+MONITOR_PAGE_PAUSE_SECONDS = 2.0
+
+
 def check_offers(db: Session, client: FunPayClient, notify: Notify | None = None) -> int:
     """Refresh own offers' states; report offers that disappeared from FunPay."""
 
     before = {publication.id: publication.offer_state for publication in tracked_publications(db)}
-    sync_offer_states(db, client)
+    sync_offer_states(db, client, pause_seconds=MONITOR_PAGE_PAUSE_SECONDS)
 
     gone = [
         publication
@@ -201,6 +207,7 @@ def build_overview(
         return overview
 
     account = client.get_account_info()
+    funpay_session.record(account.authenticated)
     balances = parse_balances(client.get_balance_page())
     profile = parse_profile(client.get_profile_page(account.user_id))
     sync_orders(db, parse_sales(client.get_sales_page()), notify)
@@ -208,6 +215,8 @@ def build_overview(
     orders = list(db.scalars(select(FunPayOrder).order_by(FunPayOrder.sale_date.desc().nulls_last())))
     series, window_sum, categories = sales_summary(orders, date.today())
 
+    if balances:
+        remember_funpay_currency(db, balances[0].currency)
     overview = Overview(
         balances=balances,
         profile=profile,

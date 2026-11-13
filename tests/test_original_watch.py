@@ -1,0 +1,398 @@
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import select
+
+from app.db.models import AppSettings, AutoCopyCategory, ListingDraft, Publication
+from app.integrations.funpay.market import MarketOffer
+from app.services import auto_copy, original_watch as ow
+from app.services.funpay_publisher import PermanentPublishError
+from app.services.market import MarketError
+
+NOT_FOUND = "<html><head><title>Пропозицію не знайдено / FunPay</title></head></html>"
+
+
+class FakeClient:
+    """probe_offer answers come from `script`: offer_id -> list of (status, body)."""
+
+    def __init__(self, script=None):
+        self.script = script or {}
+        self.probed = []
+
+    def probe_offer(self, offer_id):
+        self.probed.append(offer_id)
+        answers = self.script.get(offer_id, [(200, "<html>ok</html>")])
+        return answers.pop(0) if len(answers) > 1 else answers[0]
+
+
+GONE = (404, NOT_FOUND)
+ALIVE = (200, "<html>ok</html>")
+
+
+def add_copy(db, source_id, offer_id, category_id, **fields):
+    draft = ListingDraft(title=f"Copy {offer_id}", description="d", source_offer_id=source_id,
+                         source_kind="competitor", funpay_subcategory_id=category_id, status="published")
+    db.add(draft)
+    db.flush()
+    publication = Publication(draft_id=draft.id, status="published", funpay_offer_id=offer_id,
+                              funpay_node_id=3486, offer_state="active", **fields)
+    db.add(publication)
+    db.commit()
+    return publication.id
+
+
+@pytest.fixture
+def env(api_session_factory, catalog, monkeypatch):
+    monkeypatch.setattr(ow.publish_pacing, "try_exclusive_publish", ow.publish_pacing.try_exclusive_publish)
+    state = SimpleNamespace(deleted=[], notes=[], pool=[MarketOffer(offer_id=900, url="")],
+                            delete_error=None, factory=api_session_factory, catalog=catalog,
+                            logged_in=True)
+
+    def fake_delete(client, node_id, offer_id):
+        if state.delete_error:
+            raise state.delete_error
+        state.deleted.append(offer_id)
+
+    monkeypatch.setattr(ow, "delete_offer", fake_delete)
+    monkeypatch.setattr(ow.funpay_session, "ensure", lambda client, notify=None: state.logged_in)
+    state.logged_in = True
+    state.ow = ow
+    state.published = []      # competitor offers copied as replacements
+    state.copy_errors = {}    # competitor offer id -> exception
+    ow._replacement_skips.clear()
+
+    def fake_candidates(db, client, category_id):
+        if isinstance(state.pool, Exception):
+            raise state.pool
+        return list(state.pool)
+
+    def fake_copy(db, client, category_id, offer_id, texts=None):
+        if offer_id in state.copy_errors:
+            raise state.copy_errors[offer_id]
+        state.published.append(offer_id)
+        return {"offer_id": 7000 + offer_id, "status": "published", "reused": False}
+
+    monkeypatch.setattr(ow, "_replacement_candidates", fake_candidates)
+    monkeypatch.setattr(ow.competitor_copy, "copy_and_publish_source_offer", fake_copy)
+
+    def setup(mode="replace", auto_copy_enabled=True, in_queue=True, category_status="done"):
+        with api_session_factory() as db:
+            db.add(AppSettings(id=1, original_watch_mode=mode, auto_copy_enabled=auto_copy_enabled))
+            if in_queue:
+                db.add(AutoCopyCategory(category_id=catalog["active"], status=category_status))
+            db.commit()
+
+    def run(client, **kwargs):
+        with api_session_factory() as db:
+            return ow.run_pass(db, client, state.notes.append, sleep=lambda s: None, **kwargs)
+
+    def publication(pub_id):
+        with api_session_factory() as db:
+            return db.get(Publication, pub_id)
+
+    def make_due(pub_id):
+        with api_session_factory() as db:
+            db.get(Publication, pub_id).original_next_check_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+            db.commit()
+
+    state.setup, state.run, state.publication, state.make_due = setup, run, publication, make_due
+    return state
+
+
+def test_classify_only_trusts_404_not_found_page():
+    c = lambda status, body="": SimpleNamespace(probe_offer=lambda offer_id: (status, body))
+    assert ow.classify(c(200), 1) == "alive"
+    assert ow.classify(c(404, NOT_FOUND), 1) == "gone"
+    assert ow.classify(c(404, "<title>Offer not found / FunPay</title>"), 1) == "gone"
+    assert ow.classify(c(404, "<html>something else</html>"), 1) == "unknown"
+    assert ow.classify(c(502, NOT_FOUND), 1) == "unknown"
+    assert ow.classify(c(403, "forbidden"), 1) == "unknown"
+    with pytest.raises(ow.RateLimited):
+        ow.classify(c(429), 1)
+
+    def boom(offer_id):
+        raise TimeoutError()
+
+    assert ow.classify(SimpleNamespace(probe_offer=boom), 1) == "unknown"
+
+
+def test_off_mode_does_nothing(env):
+    env.setup(mode="off")
+    with env.factory() as db:
+        add_copy(db, 70, 1001, env.catalog["active"])
+    client = FakeClient({70: [GONE]})
+    assert env.run(client).notes == ["режим вимкнено"]
+    assert client.probed == []
+
+
+def test_alive_original_is_rechecked_later(env):
+    env.setup()
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"])
+    result = env.run(FakeClient({70: [ALIVE]}))
+    assert (result.checked, result.alive) == (1, 1)
+    p = env.publication(pub)
+    assert p.original_state == "alive" and p.original_gone_checks == 0
+    assert p.original_next_check_at is not None
+    # Not due again right away.
+    assert env.run(FakeClient()).checked == 0
+
+
+def test_gone_needs_two_confirmations_before_anything_happens(env):
+    env.setup()
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"])
+    first = env.run(FakeClient({70: [GONE]}))
+    assert (first.suspect, first.gone, first.replaced) == (1, 0, 0)
+    assert env.publication(pub).original_state == "suspect"
+    assert env.deleted == [] and env.published == [] and env.notes == []
+
+    env.make_due(pub)
+    second = env.run(FakeClient({70: [GONE]}))
+    assert (second.gone, second.replaced) == (1, 1)
+    assert env.published == [900] and env.deleted == [1001]
+
+
+def test_replace_publishes_new_copy_first_then_deletes_old(env):
+    env.setup()
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1, original_state="suspect")
+    env.make_due(pub)
+    result = env.run(FakeClient({70: [GONE]}))
+    assert result.replaced == 1
+    p = env.publication(pub)
+    assert p.replaced_by_offer_id == 7900 and p.offer_state == "deleted" and p.replaced_at is not None
+    assert env.published == [900] and env.deleted == [1001]
+    assert any("опубліковано #7900" in note for note in env.notes)
+    # Replaced copies leave the watch list.
+    assert env.run(FakeClient()).checked == 0
+
+
+@pytest.mark.parametrize("kwargs", [{"auto_copy_enabled": False}, {"in_queue": False}])
+def test_replace_works_without_auto_copy_or_its_queue(env, kwargs):
+    env.setup(**kwargs)
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1)
+    env.make_due(pub)
+    assert env.run(FakeClient({70: [GONE]})).replaced == 1
+    assert env.published == [900] and env.deleted == [1001]
+
+
+def test_notify_mode_only_notifies_once_and_never_deletes(env):
+    env.setup(mode="notify")
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1, original_state="suspect")
+    env.make_due(pub)
+    env.run(FakeClient({70: [GONE]}))
+    assert env.deleted == [] and env.published == [] and env.publication(pub).original_state == "gone"
+    assert len(env.notes) == 1 and "потребує уваги" in env.notes[0]
+    env.make_due(pub)
+    env.run(FakeClient({70: [GONE]}))
+    assert len(env.notes) == 1 and env.deleted == []  # no repeated alerts
+
+
+def test_without_candidates_nothing_is_deleted(env):
+    env.setup()
+    env.pool = []
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1)
+    env.make_due(pub)
+    result = env.run(FakeClient({70: [GONE]}))
+    assert env.deleted == [] and env.published == []
+    assert any("немає нових лотів" in note for note in result.notes)
+    assert env.publication(pub).replaced_at is None
+
+
+def test_candidate_lookup_failure_does_not_delete(env):
+    env.setup()
+    env.pool = MarketError("нічого не підходить", 404)
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1)
+    env.make_due(pub)
+    env.run(FakeClient({70: [GONE]}))
+    assert env.deleted == [] and env.published == []
+
+
+def test_unsuitable_candidate_is_skipped_for_the_next_one(env):
+    from app.core.errors import ServiceError
+
+    env.setup()
+    env.pool = [MarketOffer(offer_id=900, url=""), MarketOffer(offer_id=901, url="")]
+    env.copy_errors[900] = ServiceError("Не вдалося зіставити параметр", 422)
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1)
+    env.make_due(pub)
+    assert env.run(FakeClient({70: [GONE]})).replaced == 1
+    assert env.published == [901] and env.publication(pub).replaced_by_offer_id == 7901
+
+
+def test_paced_or_failed_copy_keeps_old_lot_and_retries_later(env):
+    from app.core.errors import ServiceError
+
+    env.setup()
+    env.copy_errors[900] = ServiceError("Антиспам-пауза: наступну публікацію можна зробити через 40 с.", 429)
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1)
+    env.make_due(pub)
+    result = env.run(FakeClient({70: [GONE]}))
+    assert result.replaced == 0 and env.deleted == []
+    p = env.publication(pub)
+    assert p.replaced_by_offer_id is None and p.offer_state == "active"
+    assert any("відкладено" in note for note in result.notes)
+
+    del env.copy_errors[900]  # the pause is over
+    env.make_due(pub)
+    assert env.run(FakeClient({70: [GONE]})).replaced == 1
+    assert env.deleted == [1001]
+
+
+def test_delete_failure_never_publishes_a_second_replacement(env):
+    env.setup()
+    env.delete_error = PermanentPublishError("FunPay відмовив")
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1)
+    env.make_due(pub)
+    result = env.run(FakeClient({70: [GONE]}))
+    assert result.replaced == 0 and any("не видалив старий" in note for note in result.notes)
+    p = env.publication(pub)
+    assert p.replaced_by_offer_id == 7900 and p.replaced_at is None and p.offer_state == "active"
+
+    env.delete_error = None
+    env.make_due(pub)
+    assert env.run(FakeClient({70: [GONE]})).replaced == 1
+    assert env.published == [900]  # still one replacement
+    assert env.deleted == [1001]
+
+
+def test_funpay_errors_never_count_as_gone(env):
+    env.setup()
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1, original_state="suspect")
+    env.make_due(pub)
+    result = env.run(FakeClient({70: [(502, "bad gateway")]}))
+    assert result.unknown == 1 and env.deleted == []
+    p = env.publication(pub)
+    assert p.original_gone_checks == 1 and p.original_state == "suspect"
+
+
+def test_original_coming_back_resets_suspicion(env):
+    env.setup()
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1, original_state="suspect")
+    env.make_due(pub)
+    env.run(FakeClient({70: [ALIVE]}))
+    p = env.publication(pub)
+    assert p.original_state == "alive" and p.original_gone_checks == 0
+
+
+def test_mass_disappearance_is_treated_as_funpay_failure(env):
+    env.setup()
+    ids = []
+    with env.factory() as db:
+        for i in range(5):
+            ids.append(add_copy(db, 70 + i, 1001 + i, env.catalog["active"], original_gone_checks=1))
+    for pub in ids:
+        env.make_due(pub)
+    result = env.run(FakeClient({70 + i: [GONE] for i in range(5)}))
+    assert result.anomaly and result.replaced == 0 and result.gone == 0
+    assert env.deleted == []
+    assert all(env.publication(pub).original_state != "gone" for pub in ids)
+    assert any("збій FunPay" in note for note in env.notes)
+
+
+def test_rate_limit_stops_the_pass(env):
+    env.setup()
+    with env.factory() as db:
+        for i in range(3):
+            add_copy(db, 70 + i, 1001 + i, env.catalog["active"])
+    client = FakeClient({70: [ALIVE], 71: [(429, "slow down")], 72: [ALIVE]})
+    result = env.run(client)
+    assert result.rate_limited and client.probed == [70, 71]
+
+
+def test_replacements_per_pass_are_capped(env):
+    env.setup()
+    ids = []
+    with env.factory() as db:
+        for i in range(4):
+            ids.append(add_copy(db, 70 + i, 1001 + i, env.catalog["active"], original_gone_checks=1))
+    for pub in ids:
+        env.make_due(pub)
+    # Only some originals vanish (below the mass-failure threshold).
+    script = {70: [GONE], 71: [GONE], 72: [GONE], 73: [ALIVE]}
+    result = env.run(FakeClient(script))
+    assert result.replaced == ow.MAX_REPLACEMENTS_PER_PASS == len(env.deleted) == len(env.published)
+
+
+def test_own_lots_and_manual_deleted_copies_are_not_watched(env):
+    env.setup()
+    with env.factory() as db:
+        add_copy(db, 70, 1001, env.catalog["active"])
+        own = add_copy(db, 71, 1002, env.catalog["active"])
+        draft = db.scalars(select(ListingDraft).where(ListingDraft.source_offer_id == 71)).one()
+        draft.source_kind = "own"
+        deleted = add_copy(db, 72, 1003, env.catalog["active"])
+        db.get(Publication, deleted).offer_state = "deleted"
+        db.commit()
+    client = FakeClient()
+    env.run(client)
+    assert client.probed == [70]
+
+
+def test_another_pass_in_progress_is_refused(env):
+    env.setup()
+    ow._pass_lock.acquire()
+    try:
+        assert env.run(FakeClient()).notes == ["перевірка вже виконується"]
+    finally:
+        ow._pass_lock.release()
+
+
+# --- API -------------------------------------------------------------------
+
+def test_api_mode_status_and_run(client, api_session_factory, catalog, monkeypatch):
+    from app.api import original_watch as api
+    import contextlib
+
+    status = client.get("/api/original-watch").json()
+    assert status["mode"] == "off" and status["counts"]["watched"] == 0
+
+    assert client.put("/api/original-watch/mode", json={"mode": "replace"}).json()["mode"] == "replace"
+    assert client.put("/api/original-watch/mode", json={"mode": "delete-all"}).status_code == 422
+
+    with api_session_factory() as db:
+        add_copy(db, 70, 1001, catalog["active"])
+    monkeypatch.setattr(api, "funpay_client", lambda: contextlib.nullcontext(FakeClient({70: [ALIVE]})))
+    result = client.post("/api/original-watch/run").json()
+    assert result["checked"] == 1 and result["alive"] == 1
+    counts = client.get("/api/original-watch").json()["counts"]
+    assert counts["watched"] == 1 and counts["alive"] == 1
+
+
+def test_replacement_candidates_use_category_criteria_or_market_filter(api_session_factory, catalog, monkeypatch):
+    seen = {}
+
+    def fake_copy_candidates(db, client, category_id, filters, sort="strongest"):
+        seen["filters"], seen["sort"] = filters, sort
+        return [MarketOffer(offer_id=i, url="", seller_id=s) for i, s in ((1, "5"), (2, "999"), (3, "6"), (4, "7"))]
+
+    monkeypatch.setattr(ow, "copy_candidates", fake_copy_candidates)
+    monkeypatch.setattr(auto_copy, "_own_user_id", "999")
+    client = SimpleNamespace()
+    with api_session_factory() as db:
+        db.add(AppSettings(id=1, market_filters={"min_rating": 4}))
+        add_copy(db, 3, 5003, catalog["active"])  # offer 3 is already copied
+        db.commit()
+        # Not in the auto-copy queue: the market page filter is used.
+        pool = ow._replacement_candidates(db, client, catalog["active"])
+        assert [o.offer_id for o in pool] == [1, 4]  # 2 is our own, 3 already copied
+        assert seen["filters"].min_rating == 4 and seen["sort"] == "strongest"
+
+        db.add(AutoCopyCategory(category_id=catalog["active"], filters={"min_reviews": 50},
+                                sort_by="cheapest", skipped_offer_ids=[4]))
+        db.commit()
+        pool = ow._replacement_candidates(db, client, catalog["active"])
+        assert [o.offer_id for o in pool] == [1]  # 4 was skipped by auto-copy
+        assert seen["filters"].min_reviews == 50 and seen["sort"] == "cheapest"

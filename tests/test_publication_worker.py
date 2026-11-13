@@ -8,12 +8,14 @@ from sqlalchemy.pool import StaticPool
 
 from app.db.models import FunPayCategory, ListingDraft, Product, Publication
 from app.db.session import Base
+from app.integrations.funpay.offers import OwnOffer
 from app.jobs.publication_worker import (
     INTERRUPTED_MESSAGE,
     process_due_publications,
     recover_interrupted_publications,
 )
 from app.services.funpay_publisher import (
+    UNCERTAIN_PUBLISH_MARKER,
     PermanentPublishError,
     PublishResult,
     TransientPublishError,
@@ -120,6 +122,20 @@ def test_successful_publication(session_factory):
 
     with session_factory() as db:
         assert db.get(ListingDraft, publication.draft_id).status == "published"
+
+
+def test_worker_persists_own_offer_snapshot_before_publication(session_factory):
+    def publisher(request, before_save):
+        before_save([
+            OwnOffer(offer_id=707, summary="Older own offer", amount="1", price=Decimal("1"), is_active=True)
+        ])
+        return PublishResult(offer_id=808, url="https://funpay.com/lots/offer?id=808")
+
+    publisher.supports_before_save = True
+    run(session_factory, publisher)
+    publication = get_publication(session_factory)
+    assert publication.status == "published"
+    assert publication.source_offer_snapshot == [707]
 
 
 def test_reused_offer_is_reported(session_factory):
@@ -280,12 +296,30 @@ def test_recover_interrupted_publications(session_factory):
     publication = get_publication(session_factory)
     assert publication.status == "failed"
     assert publication.error_message == INTERRUPTED_MESSAGE
+    assert publication.error_message.startswith(UNCERTAIN_PUBLISH_MARKER)
+
+
+def test_uncertain_retry_preserves_no_create_marker(session_factory):
+    from app.services.publications import retry_publication
+
+    with session_factory() as db:
+        publication = db.scalars(select(Publication)).one()
+        publication.status = "failed"
+        publication.error_message = f"{UNCERTAIN_PUBLISH_MARKER} manual check"
+        db.commit()
+        retried = retry_publication(db, publication.id)
+        assert retried.status == "pending"
+        assert retried.error_message.startswith(UNCERTAIN_PUBLISH_MARKER)
 
 
 def test_offers_of_other_drafts_are_passed_as_linked(session_factory):
     with session_factory() as db:
         other = add_ready_draft(db, lots_id(db), title="Other")
         db.add(Publication(draft_id=other.id, status="published", funpay_offer_id=555))
+        own_draft = db.scalars(
+            select(ListingDraft).where(ListingDraft.title == "Test listing")
+        ).one()
+        own_draft.source_offer_id = 777
         db.commit()
 
     requests = []
@@ -297,6 +331,7 @@ def test_offers_of_other_drafts_are_passed_as_linked(session_factory):
     run(session_factory, publisher)
 
     assert requests[0].linked_offer_ids == frozenset({555})
+    assert requests[0].source_offer_id == 777
     publication = get_publication_for_offer(session_factory, 1)
     assert publication.error_message == "Лот мав бути активним"
 

@@ -36,21 +36,56 @@
 <section class="panel panel-narrow">
   <p class="eyebrow">Фонові задачі</p>
   <h2>Автоматична робота</h2>
-  <p class="muted">
-    Вмикаються в .env і діють після перезапуску застосунку.
-  </p>
   <div class="kv-row">
-    <span>Публікація з черги (PUBLICATION_WORKER_ENABLED)</span>
+    <span><a href="/auto-copy">Автокопіювання</a> (вмикається на своїй сторінці)</span>
+    <span id="bg-auto-copy" class="badge">—</span>
+  </div>
+  <div class="kv-row">
+    <span>Фонова публікація черги (PUBLICATION_WORKER_ENABLED у .env)</span>
     <span id="bg-worker" class="badge">—</span>
   </div>
   <div class="kv-row">
-    <span>Моніторинг лотів і продажів (MONITOR_ENABLED)</span>
+    <span>Моніторинг лотів і продажів (MONITOR_ENABLED у .env)</span>
     <span id="bg-monitor" class="badge">—</span>
   </div>
+  <div class="kv-row">
+    <span>Пауза між лотами і денний ліміт (<a href="/auto-copy">змінити</a>)</span>
+    <span id="bg-pacing" class="badge">—</span>
+  </div>
+  <p class="field-hint">Налаштування з .env діють після перезапуску застосунку.</p>
   <p class="field-hint">
     Моніторинг перевіряє, чи не зникли твої лоти з FunPay, і повідомляє про
     нові оплачені замовлення в Telegram.
   </p>
+</section>
+
+<section class="panel panel-narrow" id="original-watch">
+  <p class="eyebrow">Моніторинг</p>
+  <h2>Контроль оригіналів</h2>
+  <p class="muted">
+    Копія лота має сенс, поки існує оригінал конкурента. Застосунок періодично перевіряє
+    оригінали твоїх копій (приблизно раз на <span id="ow-interval">60</span> хв) і діє так, як ти вибереш.
+    «Зник» означає, що FunPay двічі поспіль відповів «пропозицію не знайдено»; збої самого FunPay
+    за зникнення не вважаються.
+  </p>
+  <div class="field">
+    <label for="ow-mode">Коли оригінал зник</label>
+    <select id="ow-mode">
+      <option value="off">Нічого не робити (вимкнено)</option>
+      <option value="notify">Лише сповістити в Telegram</option>
+      <option value="replace">Видалити мій лот і замінити новим із категорії</option>
+    </select>
+    <p id="ow-hint" class="field-hint"></p>
+  </div>
+  <div class="kv-row"><span>Під контролем копій</span><strong id="ow-watched">—</strong></div>
+  <div class="kv-row"><span>Оригінал на місці</span><strong id="ow-alive">—</strong></div>
+  <div class="kv-row"><span>Оригінал зник</span><strong id="ow-gone">—</strong></div>
+  <div class="kv-row"><span>Замінено досі</span><strong id="ow-replaced">—</strong></div>
+  <div id="ow-lists"></div>
+  <div class="actions">
+    <button id="ow-run" type="button">Перевірити зараз</button>
+  </div>
+  <p id="ow-message" class="message" role="status"></p>
 </section>
 
 <section class="panel panel-narrow">
@@ -272,6 +307,10 @@
         badge.textContent = on ? text : "вимкнено";
         badge.className = on ? "badge badge-success" : "badge";
       };
+      show("bg-auto-copy", data.auto_copy, "увімкнено");
+      const pacing = document.getElementById("bg-pacing");
+      pacing.textContent = `${data.pacing.min_delay_seconds}–${data.pacing.max_delay_seconds} с · ` +
+        (data.pacing.daily_limit ? `до ${data.pacing.daily_limit} за 24 год` : "без денного ліміту");
       show("bg-worker", data.publication_worker, "увімкнено");
       show("bg-monitor", data.monitor, `кожні ${data.monitor_interval_minutes} хв`);
     } catch (error) {
@@ -279,6 +318,101 @@
     }
   }
 
+  // ---------- Контроль оригіналів ----------
+  const owMode = document.getElementById("ow-mode");
+  const owMessage = document.getElementById("ow-message");
+  const OW_HINTS = {
+    off: "Оригінали не перевіряються.",
+    notify: "Про зниклий оригінал прийде сповіщення в Telegram, лот лишається. Telegram має бути налаштований.",
+    replace: "Бот копіює новий лот конкурента з тієї ж категорії (за критеріями з автокопіювання, " +
+      "якщо категорія там є, інакше — за фільтром «Ринку»), публікує його з паузами й денним лімітом " +
+      "і лише після цього видаляє твій старий лот. Якщо скопіювати не вдалося — старий лишається.",
+  };
+  let owState = null;
+
+  function owList(title, items) {
+    if (!items.length) return null;
+    return el("div", {}, el("p", { className: "field-hint" }, title),
+      ...items.map((item) => el("p", {},
+        el("a", { href: item.our_url || "#", target: "_blank", rel: "noopener noreferrer" },
+          `Лот #${item.our_offer_id}`),
+        ` «${item.title}» ← оригінал `,
+        el("a", { href: item.original_url, target: "_blank", rel: "noopener noreferrer" }, `#${item.original_offer_id}`),
+        item.replaced_by_offer_id
+          ? el("span", {}, " → новий ",
+              el("a", { href: `https://funpay.com/lots/offer?id=${item.replaced_by_offer_id}`,
+                target: "_blank", rel: "noopener noreferrer" }, `#${item.replaced_by_offer_id}`))
+          : "")));
+  }
+
+  function renderOriginalWatch() {
+    const data = owState;
+    owMode.value = data.mode;
+    document.getElementById("ow-interval").textContent = data.interval_minutes;
+    let hint = OW_HINTS[data.mode];
+    document.getElementById("ow-hint").textContent = hint;
+    document.getElementById("ow-watched").textContent = data.counts.watched +
+      (data.counts.unchecked ? ` (${data.counts.unchecked} ще не перевірено)` : "");
+    document.getElementById("ow-alive").textContent = data.counts.alive;
+    document.getElementById("ow-gone").textContent =
+      `${data.counts.gone}` + (data.counts.suspect ? ` (+${data.counts.suspect} перевіряється)` : "");
+    document.getElementById("ow-replaced").textContent = data.counts.replaced;
+    document.getElementById("ow-lists").replaceChildren(
+      ...[owList("Копії, чий оригінал зник:", data.gone), owList("Останні заміни:", data.replaced)].filter(Boolean));
+    document.getElementById("ow-run").disabled = data.mode === "off" || !data.funpay_configured;
+  }
+
+  async function loadOriginalWatch() {
+    try {
+      owState = await requestJson("/api/original-watch");
+      renderOriginalWatch();
+    } catch (error) {
+      setMessage(owMessage, error.message, "error");
+    }
+  }
+
+  owMode.addEventListener("change", async () => {
+    const mode = owMode.value;
+    if (mode === "replace" && !confirm(
+      "Увімкнути автоматичну заміну? Коли оригінал зникне, бот опублікує нову копію з тієї ж " +
+      "категорії і після цього ВИДАЛИТЬ твій старий лот на FunPay. Видалення не можна скасувати.")) {
+      owMode.value = owState.mode;
+      return;
+    }
+    try {
+      owState = await requestJson("/api/original-watch/mode", { method: "PUT", body: { mode } });
+      renderOriginalWatch();
+      setMessage(owMessage, "Збережено.", "success");
+    } catch (error) {
+      owMode.value = owState.mode;
+      setMessage(owMessage, error.message, "error");
+    }
+  });
+
+  document.getElementById("ow-run").addEventListener("click", async () => {
+    const button = document.getElementById("ow-run");
+    if (owState.mode === "replace" && !confirm(
+      "Перевірити зараз? У режимі заміни зниклі оригінали призведуть до видалення твоїх лотів.")) return;
+    button.disabled = true;
+    setMessage(owMessage, "Перевіряю оригінали на FunPay…");
+    try {
+      const result = await requestJson("/api/original-watch/run", { method: "POST" });
+      const parts = [`перевірено ${result.checked}`, `на місці ${result.alive}`];
+      if (result.suspect) parts.push(`під сумнівом ${result.suspect}`);
+      if (result.gone) parts.push(`зникло ${result.gone}`);
+      if (result.replaced) parts.push(`замінено ${result.replaced}`);
+      if (result.unknown) parts.push(`не вдалося перевірити ${result.unknown}`);
+      setMessage(owMessage, `${parts.join(", ")}.${result.notes.length ? " " + result.notes.join("; ") + "." : ""}`,
+        result.anomaly || result.rate_limited ? "error" : "success");
+      await loadOriginalWatch();
+    } catch (error) {
+      setMessage(owMessage, error.message, "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  loadOriginalWatch();
   loadBackgroundStatus();
   loadTelegramStatus();
   loadCommission();

@@ -22,6 +22,7 @@ from app.db.models.category import CATEGORY_KIND_LOTS
 from app.integrations.funpay.client import FunPayClient
 from app.integrations.funpay.market import CategoryPage, MarketOffer, parse_category_page
 from app.integrations.funpay.offers import OfferForm
+from app.services.app_settings import remember_funpay_currency
 from app.services.drafts import TITLE_MAX_LENGTH
 from app.services.funpay_categories import get_subcategory_with_game
 
@@ -153,9 +154,6 @@ class OfferFilter:
     def matches(self, offer: MarketOffer) -> bool:
         return self.exclusion_reason(offer) is None
 
-
-# Old name, kept for callers that only filter sellers.
-SellerFilter = OfferFilter
 
 
 @dataclass(frozen=True)
@@ -323,13 +321,13 @@ def param_usage(
     )
 
 
-def analyze_category(
+def _load_matched_offers(
     db: Session,
     client: FunPayClient,
     category_id: int,
-    use_cache: bool = True,
-    filters: OfferFilter | None = None,
-) -> MarketAnalysis:
+    use_cache: bool,
+    filters: OfferFilter | None,
+):
     filters = filters or OfferFilter()
     filters.validate()
 
@@ -374,6 +372,88 @@ def analyze_category(
 
     # Paid promotion is shown first regardless of quality; keep it out.
     regular = [offer for offer in offers if not offer.promoted] or offers
+    return item, page, form, fetched_at, priced, offers, excluded, regular
+
+
+def cached_page_and_form(client: FunPayClient, category_id: int, node_id: int):
+    """Category page and offer form, reusing the analysis cache (fewer FunPay hits).
+
+    The form is for reading field structure only; publishing loads a fresh one.
+    """
+    cached = _cache.get(category_id)
+    if cached and time.time() - cached[2] < CACHE_SECONDS:
+        return cached[0], cached[1]
+    page = parse_category_page(client.get_category_page(node_id))
+    form = client.get_offer_form(node_id)
+    _cache[category_id] = (page, form, time.time())
+    return page, form
+
+
+COPY_SORTS = ("strongest", "cheapest", "reviews")
+
+
+def rank_candidates(regular: list[MarketOffer], sort: str = "strongest") -> list[MarketOffer]:
+    """Order for copying: strongest sellers (≤2 offers each), cheapest or most reviewed."""
+    if sort == "cheapest":
+        return sorted(regular, key=lambda offer: (offer.price is None, offer.price or 0, -offer_score(offer)))
+    if sort == "reviews":
+        return sorted(regular, key=lambda offer: (-offer.reviews, -offer_score(offer)))
+    return strongest_offers(regular, limit=len(regular))
+
+
+@dataclass
+class CandidateOverview:
+    total: int  # other sellers' priced offers in the category
+    matched: int  # passing the filter
+    excluded: dict[str, int]
+    ranked: list[MarketOffer]
+
+
+def candidate_overview(
+    db: Session,
+    client: FunPayClient,
+    category_id: int,
+    filters: OfferFilter | None = None,
+    sort: str = "strongest",
+    use_cache: bool = True,
+) -> CandidateOverview:
+    _, _, _, _, priced, offers, excluded, regular = _load_matched_offers(
+        db, client, category_id, use_cache, filters
+    )
+    return CandidateOverview(
+        total=len(priced), matched=len(offers), excluded=dict(excluded),
+        ranked=rank_candidates(regular, sort),
+    )
+
+
+def copy_candidates(
+    db: Session,
+    client: FunPayClient,
+    category_id: int,
+    filters: OfferFilter | None = None,
+    use_cache: bool = True,
+    sort: str = "strongest",
+) -> list[MarketOffer]:
+    """All offers that pass the filter, in copying order (for auto-copying)."""
+    *_, regular = _load_matched_offers(db, client, category_id, use_cache, filters)
+    return rank_candidates(regular, sort)
+
+
+def analyze_category(
+    db: Session,
+    client: FunPayClient,
+    category_id: int,
+    use_cache: bool = True,
+    filters: OfferFilter | None = None,
+) -> MarketAnalysis:
+    filters = filters or OfferFilter()
+    item, page, form, fetched_at, priced, offers, excluded, regular = _load_matched_offers(
+        db, client, category_id, use_cache, filters
+    )
+    node_id = item.subcategory.funpay_id
+    remember_funpay_currency(
+        db, next((offer.currency for offer in offers if offer.currency), None) or form.currency
+    )
     top = strongest_offers(regular)
 
     exclude = {word.casefold() for word in WORD_RE.findall(f"{item.game.name} {item.subcategory.name}")}

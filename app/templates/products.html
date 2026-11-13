@@ -104,7 +104,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/category-picker.js"></script>
+<script src="{{ static_url('category-picker.js') }}"></script>
 <script>
   const COLUMNS = 10;
   const form = document.getElementById("product-form");

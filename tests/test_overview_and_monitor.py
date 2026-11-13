@@ -232,3 +232,51 @@ def test_background_status(client, monkeypatch):
     body = client.get("/api/settings/background").json()
     assert body["monitor"] is True
     assert body["monitor_interval_minutes"] == 30
+
+
+def test_monitor_skips_cycle_calmly_on_rate_limit(monkeypatch):
+    from types import SimpleNamespace
+    from app.jobs import monitor
+    from app.services.funpay_publisher import TransientPublishError
+
+    class Ctx:
+        def __init__(self, *args):
+            pass
+
+        def __enter__(self):
+            return SimpleNamespace()
+
+        def __exit__(self, *args):
+            return False
+
+    def limited(*args, **kwargs):
+        raise TransientPublishError("FunPay відповів HTTP 429.")
+
+    monkeypatch.setattr(monitor, "SessionLocal", Ctx)
+    monkeypatch.setattr(monitor, "FunPayClient", Ctx)
+    monkeypatch.setattr(monitor.funpay_session, "ensure", lambda client, notify=None: True)
+    monkeypatch.setattr(monitor, "check_offers", limited)
+    monitor.run_monitor_once("key")  # no exception: logged as a warning, retried next cycle
+
+
+def test_sync_offer_states_spaces_out_category_pages(api_session_factory):
+    from app.db.models import ListingDraft, Publication
+    from app.services.funpay_offers import sync_offer_states
+
+    with api_session_factory() as db:
+        for node in (101, 102, 103):
+            draft = ListingDraft(title=f"T{node}", description="d", status="published")
+            db.add(draft)
+            db.flush()
+            db.add(Publication(draft_id=draft.id, status="published", funpay_offer_id=node * 10,
+                               funpay_node_id=node))
+        db.commit()
+        pauses, loaded = [], []
+
+        class Client:
+            def get_own_offers(self, node_id):
+                loaded.append(node_id)
+                return []
+
+        sync_offer_states(db, Client(), pause_seconds=2.0, sleep=pauses.append)
+    assert sorted(loaded) == [101, 102, 103] and pauses == [2.0, 2.0]

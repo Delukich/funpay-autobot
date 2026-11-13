@@ -9,15 +9,59 @@ class Settings(BaseSettings):
     DB_USER: str = "funpay_app"
     DB_PASSWORD: str
     FUNPAY_GOLDEN_KEY: str | None = None
+    # Ordered AI providers for listing rewrites; ones without a key are skipped.
+    AI_PROVIDERS: str = "groq,gemini,openrouter,ollama"
+    AI_TOTAL_TIMEOUT_SECONDS: float = 240
+    AI_REQUEST_TIMEOUT_SECONDS: float = 60
+    AI_MAX_OUTPUT_TOKENS: int = 4096
+    # Emojis in rewritten listings: "match" - new, fitting emojis in about the
+    # source's amount (none if the source has none); "always"; "off".
+    AI_EMOJI_MODE: str = "match"
+
+    # Groq: free key at https://console.groq.com/keys (no card needed).
+    GROQ_API_KEY: str | None = None
+    GROQ_MODELS: str = "qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b"
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+
+    # OpenRouter: free key at https://openrouter.ai/keys; use models ending in ":free".
+    OPENROUTER_API_KEY: str | None = None
+    OPENROUTER_MODELS: str = ""
+    OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+
     GEMINI_API_KEY: str | None = None
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.6-flash"
+    # Tried in order when the main model is overloaded (503) or out of quota (429).
+    GEMINI_FALLBACK_MODELS: str = "gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-3.5-flash"
+    GEMINI_TIMEOUT_SECONDS: float = 30
+    GEMINI_MAX_RETRIES: int = 1
+    GEMINI_RETRY_DELAY_SECONDS: float = 2
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "qwen3.5:4b"
+    OLLAMA_TIMEOUT_SECONDS: float = 180
+    OLLAMA_CONNECT_TIMEOUT_SECONDS: float = 5
+    OLLAMA_TOTAL_TIMEOUT_SECONDS: float = 300
+    OLLAMA_NUM_CTX: int = 4096
+    OLLAMA_NUM_PREDICT: int = 2048
 
     PUBLICATION_WORKER_ENABLED: bool = False
     PUBLICATION_WORKER_INTERVAL_SECONDS: int = 10
     PUBLICATION_WORKER_BATCH_SIZE: int = 10
     PUBLICATION_MAX_ATTEMPTS: int = 3
     PUBLICATION_RETRY_DELAY_SECONDS: int = 60
-    PUBLICATION_DELAY_BETWEEN_SECONDS: float = 5
+
+    # Anti-spam pacing for every offer created on FunPay (copy button and
+    # background queue): random pause between offers and a 24-hour cap.
+    PUBLISH_MIN_DELAY_SECONDS: float = 30
+    PUBLISH_MAX_DELAY_SECONDS: float = 120
+    PUBLISH_DAILY_LIMIT: int = 50
+    # How often the auto-copy loop checks whether it may publish the next offer.
+    AUTO_COPY_TICK_SECONDS: int = 20
+
+    # Watching the originals of copied lots (mode is chosen in Settings).
+    # Each original is checked at most this often; a missing one is rechecked
+    # sooner to confirm it.
+    ORIGINAL_CHECK_INTERVAL_MINUTES: int = 60
+    ORIGINAL_WATCH_TICK_SECONDS: int = 120
 
     # Background monitor: checks own offers and new sales on FunPay.
     MONITOR_ENABLED: bool = False

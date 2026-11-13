@@ -3,8 +3,14 @@ from decimal import Decimal
 import pytest
 
 from app.api import deps
+from app.db.models import Publication
 from app.integrations.funpay.offers import OwnOffer
-from app.services.publications import PublicationServiceError, parse_offer_reference
+from app.services.funpay_publisher import UNCERTAIN_PUBLISH_MARKER
+from app.services.publications import (
+    PublicationServiceError,
+    confirm_manual_publication,
+    parse_offer_reference,
+)
 from tests.conftest import create_draft
 
 
@@ -139,3 +145,67 @@ def test_manual_task_can_be_cancelled(client, manual_task):
     response = client.patch(f"/api/publications/{manual_task['id']}/cancel")
     assert response.status_code == 200
     assert response.json()["status"] == "cancelled"
+
+
+def test_uncertain_copy_requires_own_offer_and_exact_manual_verification(
+    client, manual_task, api_session_factory
+):
+    with api_session_factory() as db:
+        publication = db.get(Publication, manual_task["id"])
+        publication.status = "failed"
+        publication.error_message = f"{UNCERTAIN_PUBLISH_MARKER} verify manually"
+        db.commit()
+
+        own_offer = OwnOffer(
+            offer_id=80951666,
+            summary="Акаунт рівня 60",
+            amount="2",
+            price=Decimal("12.50"),
+            is_active=False,
+        )
+        with pytest.raises(PublicationServiceError, match="не збігаються"):
+            confirm_manual_publication(
+                db,
+                publication.id,
+                str(own_offer.offer_id),
+                find_offer=lambda *_: own_offer,
+                verify_offer=lambda *_: False,
+            )
+
+        confirmed = confirm_manual_publication(
+            db,
+            publication.id,
+            str(own_offer.offer_id),
+            find_offer=lambda *_: own_offer,
+            verify_offer=lambda *_: True,
+        )
+        assert confirmed.status == "published"
+        assert confirmed.funpay_offer_id == own_offer.offer_id
+        assert "вручну звірено" in confirmed.error_message
+
+
+def test_uncertain_copy_confirmation_api_requires_full_form_match(
+    client, manual_task, api_session_factory, funpay, monkeypatch
+):
+    with api_session_factory() as db:
+        publication = db.get(Publication, manual_task["id"])
+        publication.status = "failed"
+        publication.error_message = f"{UNCERTAIN_PUBLISH_MARKER} manual check"
+        db.commit()
+
+    FakeFunPay.offers = [
+        OwnOffer(offer_id=80951667, summary="candidate", amount="2", price=Decimal("12.50"), is_active=True)
+    ]
+    monkeypatch.setattr("app.api.publications.offer_form_matches_request", lambda *_: False)
+    rejected = client.post(
+        f"/api/publications/{manual_task['id']}/confirm", json={"offer": "80951667"}
+    )
+    assert rejected.status_code == 422
+    assert "не збігаються" in rejected.json()["detail"]
+
+    monkeypatch.setattr("app.api.publications.offer_form_matches_request", lambda *_: True)
+    confirmed = client.post(
+        f"/api/publications/{manual_task['id']}/confirm", json={"offer": "80951667"}
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["funpay_offer_id"] == 80951667

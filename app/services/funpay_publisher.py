@@ -13,14 +13,16 @@ Flow (verified against FunPay, see app/integrations/funpay/offers.py):
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
+import re
 
 import httpx
 
 from app.core.errors import ServiceError
 from app.integrations.funpay.client import FunPayClient
 from app.integrations.funpay.offers import FunPayPageError, OfferForm, OwnOffer
+from app.services import publish_pacing
 
 
 class PublishError(ServiceError):
@@ -38,6 +40,13 @@ class TransientPublishError(PublishError):
     """Network or server problem; the task may be retried."""
 
     retryable = True
+
+
+UNCERTAIN_PUBLISH_MARKER = "[FUNPAY_RESULT_UNCERTAIN]"
+
+
+class UncertainPublishError(PermanentPublishError):
+    """The save request may have reached FunPay; never create again blindly."""
 
 
 @dataclass(frozen=True)
@@ -59,6 +68,10 @@ class PublishRequest:
     images: str | None = None
     # Offers already linked to other drafts; never reused for this one.
     linked_offer_ids: frozenset[int] = frozenset()
+    # Source identity enables stricter idempotency checks for competitor copies.
+    source_offer_id: int | None = None
+    allow_create: bool = True
+    known_existing_offer_ids: frozenset[int] | None = None
 
 
 @dataclass(frozen=True)
@@ -70,23 +83,218 @@ class PublishResult:
     is_active: bool | None = None
 
 
-Publisher = Callable[[PublishRequest], PublishResult]
+Publisher = Callable[..., PublishResult]
+BeforeSave = Callable[[list[OwnOffer]], None]
 
 
 def _normalize(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+def _request_titles(request: PublishRequest) -> set[str]:
+    return {_normalize(request.title), _normalize(request.title_en or request.title)}
+
+
+def _summary_suffix(summary: str, request: PublishRequest) -> list[str] | None:
+    """Parts FunPay appended to our title in the own-offers list, or None.
+
+    The list shows "<title>, <param value>, <param value>" for categories with
+    filters (e.g. "Набор ..., Акции, Через Supercell Store"), so an exact title
+    comparison misses freshly created lots. [] means an exact match.
+    """
+    text = _normalize(summary)
+    for title in _request_titles(request):
+        if text == title:
+            return []
+        if text.startswith(title + ","):
+            return [part.strip() for part in text[len(title) + 1:].split(",")]
+    return None
+
+
+def _summary_matches_loosely(summary: str, request: PublishRequest) -> bool:
+    """Title match allowing any appended parameters (callers verify further)."""
+    return _summary_suffix(summary, request) is not None
+
+
+def _summary_matches_strictly(summary: str, request: PublishRequest) -> bool:
+    """Title match where appended parts are exactly this request's field values."""
+    suffix = _summary_suffix(summary, request)
+    if suffix is None:
+        return False
+    values = {
+        _normalize(str(value)) for value in request.extra_fields.values()
+        if isinstance(value, str) and value.strip()
+    }
+    return all(part in values for part in suffix)
+
+
 def _find_offers(offers: list[OwnOffer], request: PublishRequest) -> list[OwnOffer]:
-    titles = {_normalize(request.title)}
-    if request.title_en:
-        titles.add(_normalize(request.title_en))
-    return [
+    title_matches = [
         offer
         for offer in offers
-        if _normalize(offer.summary) in titles
+        if _summary_matches_strictly(offer.summary, request)
         and offer.offer_id not in request.linked_offer_ids
     ]
+    if request.source_offer_id is None:
+        return title_matches
+    exact = [
+        offer for offer in title_matches
+        if offer.price == request.price
+        and _parse_offer_amount(offer.amount) == request.amount
+    ]
+    if exact:
+        return exact
+    if title_matches:
+        raise PermanentPublishError(
+            "На FunPay є лот із назвою цього оголошення, але ціна або кількість не збігаються. "
+            "Щоб уникнути дубля, автоматичне створення зупинено; перевір лот вручну."
+        )
+    return []
+
+
+def _parse_offer_amount(value: str | None) -> int | None:
+    if not value:
+        return None
+    text = value.strip()
+    if re.fullmatch(r"\d+", text):
+        return int(text)
+    if re.fullmatch(r"\d{1,3}(?:[\s'’_\u00a0\u202f]\d{3})+", text) or re.fullmatch(
+        r"(?:\d{1,3}(?:,\d{3}){2,}|\d{1,3}(?:\.\d{3}){2,})",
+        text,
+    ):
+        return int(re.sub(r"[\s,.'’_\u00a0\u202f]", "", text))
+    return None
+
+
+def _offer_signature_matches(offer: OwnOffer, request: PublishRequest) -> bool:
+    # Only offers absent from the pre-save snapshot get here, and each one is
+    # then verified field by field against its saved form.
+    return (
+        _summary_matches_loosely(offer.summary, request)
+        and offer.price == request.price
+        and _parse_offer_amount(offer.amount) == request.amount
+    )
+
+
+def _image_ids(value: str | None) -> set[str]:
+    return {part.strip() for part in (value or "").split(",") if part.strip()}
+
+
+def offer_form_matches_request(client: FunPayClient, offer: OwnOffer, request: PublishRequest) -> bool:
+    """Confirm an own offer against the saved FunPay form and intended payload."""
+    reserved_field_names = {
+        "fields[summary][ru]",
+        "fields[summary][en]",
+        "fields[desc][ru]",
+        "fields[desc][en]",
+        "fields[payment_msg][ru]",
+        "fields[payment_msg][en]",
+        "fields[images]",
+        "price",
+        "active",
+        "auto_delivery",
+        "secrets",
+        "amount",
+    }
+    if reserved_field_names.intersection(request.extra_fields):
+        return False
+
+    form = client.get_offer_form(request.node_id, offer.offer_id)
+    if (
+        form.hidden.get("offer_id") != str(offer.offer_id)
+        or form.hidden.get("node_id") != str(request.node_id)
+    ):
+        return False
+
+    expected: dict[str, str | bool] = {
+        "fields[summary][ru]": request.title,
+        "fields[summary][en]": request.title_en or request.title,
+        "fields[desc][ru]": request.description,
+        "fields[desc][en]": request.description_en or request.description,
+        "fields[payment_msg][ru]": request.payment_msg or "",
+        "fields[payment_msg][en]": request.payment_msg_en or "",
+        # Uploaded photo IDs ("123,456"); no value means the saved form must
+        # contain no images.
+        "fields[images]": request.images or "",
+        "price": format(request.price, "f"),
+        "active": request.make_active,
+        **request.extra_fields,
+    }
+    auto_delivery_enabled = request.auto_delivery_enabled or bool(request.auto_delivery_items)
+    expected["auto_delivery"] = auto_delivery_enabled
+    if auto_delivery_enabled:
+        expected["secrets"] = "\n".join(request.auto_delivery_items)
+    else:
+        expected["amount"] = str(request.amount or 1)
+    for name, wanted in expected.items():
+        field = form.get(name)
+        if field is None:
+            if name == "auto_delivery" and wanted is False:
+                # Some categories (e.g. game top-ups) have no auto-delivery
+                # option at all; that matches a lot without auto-delivery.
+                continue
+            if name == "amount":
+                # Services and fixed packages have no quantity field.
+                continue
+            return False
+        if isinstance(wanted, bool):
+            if field.kind != "checkbox" or field.checked is not wanted:
+                return False
+        elif field.kind == "checkbox":
+            # A checkbox cannot reliably represent an expected text value.
+            return False
+        elif name == "price":
+            try:
+                if Decimal(field.value) != request.price:
+                    return False
+            except Exception:
+                return False
+        elif name == "amount":
+            if _parse_offer_amount(field.value) != (request.amount or 1):
+                return False
+        elif name == "fields[images]":
+            # The same photos, whatever the order or spacing FunPay stores.
+            if _image_ids(field.value) != _image_ids(str(wanted)):
+                return False
+        elif name == "secrets":
+            actual = field.value.replace("\r\n", "\n").strip()
+            wanted_text = str(wanted).replace("\r\n", "\n").strip()
+            if actual != wanted_text:
+                return False
+        elif "desc]" in name:
+            actual = field.value.replace("\r\n", "\n").strip()
+            wanted_text = str(wanted).replace("\r\n", "\n").strip()
+            if actual != wanted_text:
+                return False
+        elif str(field.value).strip() != str(wanted).strip():
+            return False
+    return True
+
+
+def _reconcile_offer(
+    client: FunPayClient,
+    offers: list[OwnOffer],
+    request: PublishRequest,
+) -> list[OwnOffer]:
+    if request.known_existing_offer_ids is None:
+        return []
+    candidates = [
+        offer for offer in offers
+        if offer.offer_id not in request.known_existing_offer_ids
+        and offer.offer_id not in request.linked_offer_ids
+        and _offer_signature_matches(offer, request)
+    ]
+    verified = []
+    for offer in candidates:
+        try:
+            if offer_form_matches_request(client, offer, request):
+                verified.append(offer)
+        except Exception as exc:
+            raise UncertainPublishError(
+                f"{UNCERTAIN_PUBLISH_MARKER} Не вдалося перевірити форму можливого лота #{offer.offer_id}. "
+                "Автоматичне створення заблоковано; потрібна ручна звірка."
+            ) from exc
+    return verified
 
 
 def _state_warning(offer: OwnOffer, request: PublishRequest) -> str | None:
@@ -125,7 +333,14 @@ def build_offer_values(form: OfferForm, request: PublishRequest) -> dict[str, st
 
     if auto_delivery_enabled:
         values["secrets"] = "\n".join(request.auto_delivery_items)
+    elif form.get("amount") is None:
+        # The category has no quantity (services, fixed packages).
+        pass
     else:
+        if request.source_offer_id is not None and (request.amount is None or request.amount <= 0):
+            raise PermanentPublishError(
+                "Для копіювання лота не визначено коректну кількість; публікацію зупинено."
+            )
         values["amount"] = str(request.amount or 1)
 
     values.update(request.extra_fields)
@@ -167,39 +382,117 @@ def describe_save_errors(form: OfferForm, result) -> str:
     return f"{message} {details}".strip()
 
 
-def publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResult:
+def publish_offer(
+    client: FunPayClient,
+    request: PublishRequest,
+    before_save: BeforeSave | None = None,
+) -> PublishResult:
     with funpay_errors():
-        return _publish_offer(client, request)
+        return _publish_offer(client, request, before_save)
 
 
-def _publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResult:
-    existing = _find_offers(client.get_own_offers(request.node_id), request)
-    if existing:
-        offer = max(existing, key=lambda item: item.offer_id)
-        return PublishResult(
-            offer_id=offer.offer_id,
-            url=client.offer_edit_url(request.node_id, offer.offer_id),
-            reused=True,
-            warning=_state_warning(offer, request),
-            is_active=offer.is_active,
+def _publish_offer(
+    client: FunPayClient,
+    request: PublishRequest,
+    before_save: BeforeSave | None = None,
+) -> PublishResult:
+    offers_before = client.get_own_offers(request.node_id)
+    if not request.allow_create:
+        exact = _reconcile_offer(client, offers_before, request)
+        if len(exact) == 1:
+            offer = exact[0]
+            return PublishResult(
+                offer_id=offer.offer_id,
+                url=client.offer_edit_url(request.node_id, offer.offer_id),
+                reused=True,
+                warning=_state_warning(offer, request),
+                is_active=offer.is_active,
+            )
+        reason = (
+            "Знайдено кілька нових лотів, що збігаються з даними операції."
+            if len(exact) > 1
+            else "Не знайдено нового лота, який можна однозначно пов'язати з операцією."
+        )
+        raise UncertainPublishError(
+            f"{UNCERTAIN_PUBLISH_MARKER} {reason} Автоматичне створення заблоковано; "
+            "потрібна ручна звірка в списку власних лотів FunPay."
+        )
+
+    if request.source_offer_id is None:
+        existing = _find_offers(offers_before, request)
+        if existing:
+            offer = max(existing, key=lambda item: item.offer_id)
+            return PublishResult(
+                offer_id=offer.offer_id,
+                url=client.offer_edit_url(request.node_id, offer.offer_id),
+                reused=True,
+                warning=_state_warning(offer, request),
+                is_active=offer.is_active,
+            )
+    else:
+        title_matches = [
+            offer for offer in offers_before
+            if offer.offer_id not in request.linked_offer_ids
+            # Loose on purpose: when unsure, refuse rather than risk a duplicate.
+            and _summary_matches_loosely(offer.summary, request)
+        ]
+        if title_matches:
+            raise PermanentPublishError(
+                "Власний лот із назвою цього оголошення вже існує. Його неможливо "
+                "достовірно пов'язати з новою операцією; перевір його вручну."
+            )
+        if before_save is None:
+            raise PermanentPublishError(
+                "Перед збереженням не вдалося зафіксувати список попередніх власних лотів. "
+                "Публікацію зупинено для безпечного відновлення."
+            )
+    if before_save is not None:
+        # Persist this exact pre-submit set before POST. A later reconciliation
+        # may only consider offer IDs absent from the saved snapshot.
+        before_save(offers_before)
+        request = replace(
+            request,
+            known_existing_offer_ids=frozenset(offer.offer_id for offer in offers_before),
         )
 
     form = client.get_offer_form(request.node_id)
-    result = client.save_offer(
-        form,
-        build_offer_values(form, request),
-        node_id=request.node_id,
-    )
+    publish_pacing.record_save()
+    try:
+        result = client.save_offer(
+            form,
+            build_offer_values(form, request),
+            node_id=request.node_id,
+        )
+    except (httpx.HTTPError, FunPayPageError) as exc:
+        raise UncertainPublishError(
+            f"{UNCERTAIN_PUBLISH_MARKER} FunPay міг прийняти запит на збереження, але відповідь "
+            "не підтверджена. Повторне створення заблоковано до звірки власних лотів."
+        ) from exc
 
     if not result.done:
         raise PermanentPublishError(describe_save_errors(form, result))
 
-    created = _find_offers(client.get_own_offers(request.node_id), request)
+    try:
+        offers_after = client.get_own_offers(request.node_id)
+    except (httpx.HTTPError, FunPayPageError) as exc:
+        raise UncertainPublishError(
+            f"{UNCERTAIN_PUBLISH_MARKER} FunPay прийняв збереження, але перевірити власні лоти "
+            "не вдалося. Повторне створення заблоковано до звірки."
+        ) from exc
+    if request.known_existing_offer_ids is not None:
+        created = _reconcile_offer(client, offers_after, request)
+        if len(created) > 1:
+            raise UncertainPublishError(
+                f"{UNCERTAIN_PUBLISH_MARKER} FunPay повернув кілька нових лотів із однаковими "
+                "даними. Перевір власні лоти вручну; створення заблоковано."
+            )
+    else:
+        created = _find_offers(offers_after, request)
     if not created:
         # Retrying could create a duplicate, so a human has to check.
-        raise PermanentPublishError(
-            "FunPay підтвердив збереження, але лот не знайдено серед твоїх лотів. "
-            "Перевір категорію на FunPay вручну."
+        raise UncertainPublishError(
+            f"{UNCERTAIN_PUBLISH_MARKER} FunPay підтвердив збереження, але лот поки не знайдено "
+            "серед твоїх лотів. Автоматичне повторне створення заблоковано; перевір FunPay вручну."
         )
 
     offer = max(created, key=lambda item: item.offer_id)
@@ -212,8 +505,9 @@ def _publish_offer(client: FunPayClient, request: PublishRequest) -> PublishResu
 
 
 def make_funpay_publisher(golden_key: str) -> Publisher:
-    def publish(request: PublishRequest) -> PublishResult:
+    def publish_with_snapshot(request: PublishRequest, before_save=None) -> PublishResult:
         with FunPayClient(golden_key) as client:
-            return publish_offer(client, request)
+            return publish_offer(client, request, before_save=before_save)
 
-    return publish
+    publish_with_snapshot.supports_before_save = True
+    return publish_with_snapshot

@@ -1,0 +1,52 @@
+"""Background loop of the auto-copy campaign (see app/services/auto_copy.py).
+
+It runs whenever FUNPAY_GOLDEN_KEY is set and does nothing until auto-copy is
+switched on in the UI, so it can be turned on and off without a restart.
+"""
+
+import asyncio
+import logging
+
+from app.core.config import settings
+from app.db.session import SessionLocal
+from app.integrations.funpay.client import FunPayClient
+from app.services.auto_copy import run_auto_copy_once
+
+logger = logging.getLogger(__name__)
+
+_last_outcome: str | None = None
+
+
+def run_once(golden_key: str) -> str:
+    with SessionLocal() as db, FunPayClient(golden_key) as client:
+        return run_auto_copy_once(db, client)
+
+
+def _is_enabled() -> bool:
+    from app.db.models import AppSettings
+
+    with SessionLocal() as db:
+        app = db.get(AppSettings, 1)
+        return bool(app and app.auto_copy_enabled)
+
+
+async def auto_copy_loop() -> None:
+    global _last_outcome
+    if not settings.FUNPAY_GOLDEN_KEY:
+        logger.warning("FUNPAY_GOLDEN_KEY is not set: auto-copy is not started.")
+        return
+    interval = max(5, settings.AUTO_COPY_TICK_SECONDS)
+    logger.info("Auto-copy loop started (checks every %s s).", interval)
+    while True:
+        try:
+            # Do not open a FunPay session while auto-copy is switched off.
+            if await asyncio.to_thread(_is_enabled):
+                outcome = await asyncio.to_thread(run_once, settings.FUNPAY_GOLDEN_KEY)
+                if outcome != _last_outcome:
+                    logger.info("Auto-copy: %s", outcome)
+                    _last_outcome = outcome
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Error in auto-copy cycle.")
+        await asyncio.sleep(interval)

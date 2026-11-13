@@ -2,7 +2,8 @@ from decimal import Decimal
 
 import pytest
 
-from app.api import deps
+from app.api import deps, market as market_api
+from app.core.errors import ServiceError
 from app.db.models import Product
 from app.integrations.funpay.market import parse_category_page
 from app.integrations.funpay.offers import parse_offer_form
@@ -99,6 +100,11 @@ class FakeClient:
 
     def get_offer_form(self, node_id):
         return parse_offer_form(FORM_44)
+
+    def calc_buyer_prices(self, node_id, price):
+        # FunPay adds a 25 % fee for buyers in this fake category.
+        buyer = (Decimal(str(price)) * Decimal("1.25")).quantize(Decimal("0.01"))
+        return [{"name": "Card", "price": str(buyer), "unit": "€", "pos": 1}]
 
 
 @pytest.fixture
@@ -217,8 +223,80 @@ def test_market_api(client, aion_category, monkeypatch):
         json={"product_id": product["id"], "params": {"level": "63"}},
     )
     assert suggestion.status_code == 200, suggestion.text
-    assert suggestion.json()["price"] == "20.00"
+    # Market median 20.00 is a buyer price; with a 25 % fee the seller price is 16.00.
+    assert suggestion.json()["price"] == "16.00"
+    assert "покупці побачать ≈20.00" in suggestion.json()["notes"][0]
     assert suggestion.json()["comparable"]["count"] == 3
+
+
+def test_market_copy_button_is_wired_to_copy_publish_api(client):
+    page = client.get("/market")
+
+    assert page.status_code == 200
+    assert 'copyButton.dataset.copyPublish = ""' in page.text
+    assert 'copyButton.dataset.offerId = String(offer.offer_id)' in page.text
+    assert 'copyStatus.dataset.copyStatus = ""' in page.text
+    assert 'event.target.closest("[data-copy-publish]")' in page.text
+    assert '/api/market/${analysis.category_id}/offers/${button.dataset.offerId}/copy-publish' in page.text
+    assert 'setMessage(output, error.message, "error")' in page.text
+    assert 'Генеруємо тексти через AI' in page.text
+
+
+def test_market_copy_publish_api_routes_and_returns_service_error(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(deps.settings, "FUNPAY_GOLDEN_KEY", "test-key")
+
+    class FunPayContext:
+        def __init__(self, key):
+            assert key == "test-key"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr(deps, "FunPayClient", FunPayContext)
+
+    def copy_publish(db, funpay, category_id, offer_id, texts=None):
+        assert isinstance(funpay, FunPayContext)
+        calls.append((category_id, offer_id))
+        return {
+            "publication_id": 17,
+            "offer_id": 80950698,
+            "url": "https://funpay.com/lots/offerEdit?node=44&offer=80950698",
+            "status": "published",
+            "reused": False,
+        }
+
+    monkeypatch.setattr(market_api, "copy_and_publish_source_offer", copy_publish)
+
+    result = client.post("/api/market/3486/offers/9001/copy-publish")
+
+    assert result.status_code == 200
+    assert result.json()["offer_id"] == 80950698
+    assert calls == [(3486, 9001)]
+
+    def fail_copy(*args):
+        raise ServiceError("Не вдалося зіставити параметр «Сервер». ", 422)
+
+    monkeypatch.setattr(market_api, "copy_and_publish_source_offer", fail_copy)
+    failed = client.post("/api/market/3486/offers/9001/copy-publish")
+
+    assert failed.status_code == 422
+    assert failed.json() == {"detail": "Не вдалося зіставити параметр «Сервер». "}
+
+    def fail_local_ai(*args):
+        raise ServiceError(
+            "Ollama не відповіла вчасно. Спробуй пізніше.",
+            502,
+        )
+
+    monkeypatch.setattr(market_api, "copy_and_publish_source_offer", fail_local_ai)
+    local_ai_failed = client.post("/api/market/3486/offers/9001/copy-publish")
+
+    assert local_ai_failed.status_code == 502
+    assert "Ollama не відповіла вчасно" in local_ai_failed.json()["detail"]
 
 
 def test_market_category_setting(client, catalog):
@@ -335,6 +413,7 @@ def test_parser_reads_seller_id_and_rental_type():
     page = parse_category_page(PAGE)
     assert page.offers[0].seller_id == "9001"
     assert page.offers[2].params["type"] == "аренда"
+    assert market_service.OfferFilter(skip_rentals=True).exclusion_reason(page.offers[2]) == "rental"
 
 
 def test_parse_seller_blocklist():
@@ -396,3 +475,30 @@ def test_saved_market_filters(client):
 
     bad = client.put("/api/settings/market-filters", json={"min_price": "5", "max_price": "1"})
     assert bad.status_code == 422
+
+
+def test_category_filters_without_label_use_placeholder_and_buttons():
+    html = """
+<div class="lot-fields">
+  <div class="form-group lot-field" data-id="type">
+    <div class="lot-field-radio-box">
+      <button type="button" class="btn btn-dark" value="">Усi</button>
+      <input type="text" class="lot-field-input radio-box-value hidden" name="f-type" value="">
+      <button type="button" class="btn btn-gray" value="Акции">Акции</button>
+    </div>
+  </div>
+  <div class="form-group lot-field" data-id="method">
+    <select class="form-control lot-field-input" name="f-method">
+      <option value="">Способ пополнения</option>
+      <option value="Подарком">Подарунком</option>
+    </select>
+  </div>
+</div>
+<select name="sort"><option value="">Not a filter</option><option value="price">Price</option></select>
+"""
+    page = parse_category_page(html)
+    assert page.labels["method"] == "Способ пополнения"
+    assert "type" not in page.labels
+    assert page.value_labels["method"] == {"Подарком": "Подарунком"}
+    assert page.value_labels["type"] == {"Акции": "Акции"}
+    assert "sort" not in page.labels and len(page.value_labels) == 2

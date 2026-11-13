@@ -9,9 +9,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from app.api.auto_copy import router as auto_copy_router
 from app.api.categories import router as categories_router
 from app.api.drafts import router as drafts_router
 from app.api.market import router as market_router
+from app.api.original_watch import router as original_watch_router
+from app.api.originals import router as originals_router
 from app.api.overview import router as overview_router
 from app.api.products import router as products_router
 from app.api.publications import router as publications_router
@@ -19,7 +22,9 @@ from app.api.settings import router as settings_router
 from app.api.templates import router as templates_router
 from app.core.config import settings
 from app.core.errors import ServiceError
+from app.jobs.auto_copy import auto_copy_loop
 from app.jobs.monitor import monitor_loop
+from app.jobs.original_watch import original_watch_loop
 from app.jobs.runner import publication_worker_loop
 
 # Uvicorn configures only its own loggers; show the application's INFO
@@ -36,6 +41,10 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(publication_worker_loop(), name="publication-worker"))
     if settings.MONITOR_ENABLED:
         tasks.append(asyncio.create_task(monitor_loop(), name="monitor"))
+    if settings.FUNPAY_GOLDEN_KEY:
+        # Idle until auto-copy is switched on in the UI.
+        tasks.append(asyncio.create_task(auto_copy_loop(), name="auto-copy"))
+        tasks.append(asyncio.create_task(original_watch_loop(), name="original-watch"))
 
     try:
         yield
@@ -80,6 +89,9 @@ app.include_router(publications_router)
 app.include_router(templates_router)
 app.include_router(market_router)
 app.include_router(overview_router)
+app.include_router(auto_copy_router)
+app.include_router(originals_router)
+app.include_router(original_watch_router)
 
 app.mount(
     "/static",
@@ -89,6 +101,19 @@ app.mount(
 
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 templates.env.globals["app_version"] = app.version
+
+
+def static_url(name: str) -> str:
+    """/static/<name>?v=<file mtime>: a changed file gets a new URL, so the
+    browser never keeps showing an old cached stylesheet or script."""
+    try:
+        version = int((BASE_DIR / "static" / name).stat().st_mtime)
+    except OSError:
+        version = 0
+    return f"/static/{name}?v={version}"
+
+
+templates.env.globals["static_url"] = static_url
 
 
 def render_page(request: Request, name: str, active_page: str, **context):
@@ -132,6 +157,11 @@ def publications_page(request: Request):
 @app.get("/market", response_class=HTMLResponse, include_in_schema=False)
 def market_page(request: Request):
     return render_page(request, "market.html", "market")
+
+
+@app.get("/auto-copy", response_class=HTMLResponse, include_in_schema=False)
+def auto_copy_page(request: Request):
+    return render_page(request, "auto_copy.html", "auto-copy")
 
 
 @app.get("/templates", response_class=HTMLResponse, include_in_schema=False)

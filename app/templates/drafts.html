@@ -59,6 +59,17 @@
       <p class="field-hint">Необов'язково: якщо порожньо, FunPay отримає основний опис.</p>
     </div>
 
+    <div class="span-all ai-rewrite">
+      <div class="actions">
+        <button id="ai-ru" type="button" class="btn-small">Переписати з AI — російською</button>
+        <button id="ai-en" type="button" class="btn-small">Переписати з AI — англійською</button>
+      </div>
+      <p id="ai-message" class="field-hint">
+        AI перепише назву й опис, зберігши факти. Текст з'явиться в полях вище — перевір і збережи чернетку.
+        Англійська версія пишеться з російської, якщо англійської ще немає.
+      </p>
+    </div>
+
     <div class="field">
       <label for="amount">Наявність, шт.</label>
       <input id="amount" name="amount" type="number" min="1" step="1" placeholder="1" />
@@ -104,6 +115,33 @@
 </section>
 
 <section class="panel">
+  <h2>Імпортувати мій лот з FunPay</h2>
+  <p class="muted">
+    Створює чернетку з твого вже опублікованого лота: тексти, ціну, наявність і поля категорії.
+    Зручно, щоб зробити схожий лот. Перед публікацією зміни назву — інакше бот не дасть створити дубль.
+  </p>
+  <form id="import-form" class="form-grid">
+    <div class="field">
+      <label for="import-offer">Посилання на лот або його ID</label>
+      <input id="import-offer" placeholder="https://funpay.com/lots/offer?id=… або 81915398" required />
+    </div>
+    <div class="field span-all">
+      <label for="import-category-search">Категорія лота</label>
+      <div class="category-picker" id="import-category-picker">
+        <div class="category-picker-selected" hidden></div>
+        <input id="import-category-search" class="category-picker-input" type="search"
+               placeholder="Почни вводити назву гри або категорії..." />
+        <ul class="category-picker-results" hidden></ul>
+      </div>
+    </div>
+    <div class="actions span-all">
+      <button type="submit" class="btn-primary">Імпортувати</button>
+    </div>
+  </form>
+  <p id="import-message" class="message" role="status"></p>
+</section>
+
+<section class="panel">
   <h2>Збережені чернетки</h2>
 
   <div class="toolbar">
@@ -135,16 +173,21 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/category-picker.js"></script>
+<script src="{{ static_url('category-picker.js') }}"></script>
 <script>
   const STATUS_LABELS = {
     draft: ["Чернетка", "badge"],
     ready: ["Готова", "badge badge-success"],
-    published: ["Опублікована", "badge badge-warning"],
+    published: ["Опублікована", "badge"],
   };
+  // A "ready" draft whose data became invalid (product off, no price...).
+  const NEEDS_FIX = ["Потребує правок", "badge badge-warning"];
 
   const form = document.getElementById("draft-form");
   const productSelect = document.getElementById("product");
+  const aiButtons = { ru: document.getElementById("ai-ru"), en: document.getElementById("ai-en") };
+  const aiMessage = document.getElementById("ai-message");
+  const AI_HINT = aiMessage.textContent;
   const titleInput = document.getElementById("title");
   const descriptionInput = document.getElementById("description");
   const titleEnInput = document.getElementById("title-en");
@@ -274,6 +317,7 @@
     categoryPicker.setDisabled(busy);
     cancelButton.disabled = busy;
     if (!busy) syncAmountState();
+    syncAiButtons();
 
     saveButton.textContent = busy
       ? "Зберігаємо..."
@@ -284,6 +328,8 @@
 
   function resetForm() {
     editingDraftId = null;
+    productSelect.required = true;
+    productSelect.querySelector("option[data-no-product]")?.remove();
     form.reset();
     categoryPicker.clear();
     extraValues = {};
@@ -294,13 +340,26 @@
     setFormBusy(false);
     templateSelect.disabled = false;
     syncAmountState();
+    aiMessage.textContent = AI_HINT;
+    syncAiButtons();
   }
 
   function startEditing(draft) {
     editingDraftId = draft.id;
 
     formHeading.textContent = `Редагування чернетки №${draft.id}`;
-    productSelect.value = String(draft.product_id);
+    // Copies and imported lots have no product; the product is fixed while editing.
+    productSelect.required = false;
+    productSelect.querySelector("option[data-no-product]")?.remove();
+    if (draft.product_id === null) {
+      const option = el("option", { value: "", selected: true },
+        draft.source_kind === "own" ? "Без товару (мій лот з FunPay)" : "Без товару (копія лота конкурента)");
+      option.dataset.noProduct = "";
+      productSelect.prepend(option);
+      productSelect.value = "";
+    } else {
+      productSelect.value = String(draft.product_id);
+    }
     titleInput.value = draft.title;
     descriptionInput.value = draft.description;
     titleEnInput.value = draft.title_en ?? "";
@@ -315,6 +374,8 @@
     extraValues = { ...(draft.extra_fields || {}) };
     extraList.replaceChildren();
     loadOfferForm(draft.category);
+    aiMessage.textContent = AI_HINT;
+    aiMessage.classList.remove("is-error", "is-success");
 
     // Товар уже пов'язаний із чернеткою — змінювати його не дозволяємо.
     cancelButton.hidden = false;
@@ -331,7 +392,11 @@
     productSelect.replaceChildren(
       el("option", { value: "" }, products.length ? "Обери товар" : "Спочатку додай товар"),
     );
-    productFilter.replaceChildren(el("option", { value: "" }, "Усі товари"));
+    productFilter.replaceChildren(
+      el("option", { value: "" }, "Усі товари"),
+      el("option", { value: "copies" }, "Копії лотів конкурентів"),
+      el("option", { value: "own" }, "Імпортовані з моїх лотів"),
+    );
 
     for (const product of products) {
       const label = `${product.name} (#${product.id})`;
@@ -462,6 +527,81 @@
     setMessage(message, "Редагування скасовано.");
   });
 
+  // ---------- AI rewrite (uses the texts currently in the form) ----------
+
+  function syncAiButtons() {
+    for (const button of Object.values(aiButtons)) {
+      button.disabled = isSaving || editingDraftId === null;
+      button.title = editingDraftId === null ? "Спершу збережи чернетку" : "";
+    }
+    if (editingDraftId === null) {
+      aiMessage.textContent = "Щоб переписати текст з AI, збережи чернетку й натисни «Редагувати».";
+    }
+  }
+
+  async function aiRewrite(language) {
+    const fields = language === "ru"
+      ? [titleInput, descriptionInput]
+      : [titleEnInput, descriptionEnInput];
+    const body = { language };
+    if (fields[0].value.trim() && fields[1].value.trim()) {
+      body.title = fields[0].value.trim();
+      body.description = fields[1].value.trim();
+    } else if (language === "ru") {
+      setMessage(aiMessage, "Спершу заповни заголовок і опис.", "error");
+      return;
+    }
+    for (const button of Object.values(aiButtons)) button.disabled = true;
+    setMessage(aiMessage, "AI переписує текст…");
+    try {
+      const result = await requestJson(`/api/drafts/${editingDraftId}/rewrite`, { method: "POST", body });
+      fields[0].value = result.title;
+      fields[1].value = result.description;
+      setMessage(aiMessage,
+        "Готово: новий текст у полях вище. Перевір його і натисни «Зберегти зміни».", "success");
+    } catch (error) {
+      setMessage(aiMessage, error.message, "error");
+    } finally {
+      syncAiButtons();
+    }
+  }
+  aiButtons.ru.addEventListener("click", () => aiRewrite("ru"));
+  aiButtons.en.addEventListener("click", () => aiRewrite("en"));
+  syncAiButtons();
+
+  // ---------- Import my FunPay lot ----------
+  const importPicker = new CategoryPicker(document.getElementById("import-category-picker"));
+  document.getElementById("import-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const importMessage = document.getElementById("import-message");
+    const raw = document.getElementById("import-offer").value.trim();
+    const match = raw.match(/[?&]id=(\d+)/) || raw.match(/^(\d+)$/);
+    if (!match) {
+      setMessage(importMessage, "Встав посилання на лот (…offer?id=123) або лише його номер.", "error");
+      return;
+    }
+    if (importPicker.value === null) {
+      setMessage(importMessage, "Вибери категорію, у якій опубліковано лот.", "error");
+      return;
+    }
+    const submit = event.submitter;
+    submit.disabled = true;
+    setMessage(importMessage, "Завантажую лот з FunPay…");
+    try {
+      const draft = await requestJson("/api/drafts/from-own-offer", {
+        method: "POST", body: { category_id: importPicker.value, offer_id: Number(match[1]) },
+      });
+      document.getElementById("import-form").reset();
+      importPicker.clear();
+      await loadDrafts();
+      setMessage(importMessage, `Створено чернетку №${draft.id}. Зміни назву перед публікацією.`, "success");
+    } catch (error) {
+      setMessage(importMessage, error.message, "error");
+    } finally {
+      submit.disabled = false;
+    }
+  });
+
   // ---------- List ----------
 
   async function loadDrafts() {
@@ -506,24 +646,40 @@
   }
 
   function renderDraft(draft) {
-    const product = productsById.get(Number(draft.product_id));
-    const productName = product ? product.name : `Товар №${draft.product_id} (не знайдено)`;
+    const product = draft.product_id === null ? null : productsById.get(Number(draft.product_id));
+    let origin;
+    if (product) {
+      origin = product.name;
+    } else if (draft.source_offer_id) {
+      origin = el("a", {
+        href: `https://funpay.com/lots/offer?id=${draft.source_offer_id}`,
+        target: "_blank", rel: "noopener noreferrer",
+      }, draft.source_kind === "own"
+        ? `з мого лота #${draft.source_offer_id}`
+        : `копія лота конкурента #${draft.source_offer_id}`);
+    } else {
+      origin = draft.product_id === null ? "без товару" : `товар #${draft.product_id} видалено`;
+    }
+    // Offer prices are always in the FunPay account currency.
     const priceText =
-      draft.price === null ? "ціну не вказано" : formatMoney(draft.price, product?.currency);
+      draft.price === null ? "ціну не вказано" : formatMoney(draft.price, draft.price_currency || "");
     const categoryText = draft.category
       ? CategoryPicker.formatLabel(draft.category)
       : "категорію не обрано";
-    const [statusText, statusClass] = STATUS_LABELS[draft.status] || [draft.status, "badge"];
-    const locked = draft.status !== "draft" && draft.status !== "ready";
+    const needsFix = draft.status === "ready" && draft.readiness_errors.length > 0;
+    const [statusText, statusClass] = needsFix
+      ? NEEDS_FIX
+      : STATUS_LABELS[draft.status] || [draft.status, "badge"];
+    const published = draft.status === "published";
 
-    const editButton = el("button", { type: "button", className: "btn-small", disabled: locked }, "Редагувати");
+    const editButton = el("button", { type: "button", className: "btn-small" }, "Редагувати");
     editButton.addEventListener("click", () => {
       if (!isSaving) startEditing(draft);
     });
 
     const statusButton = el(
       "button",
-      { type: "button", className: "btn-small", disabled: locked },
+      { type: "button", className: "btn-small" },
       draft.status === "ready" ? "Повернути в чернетки" : "Позначити як готову",
     );
     statusButton.addEventListener("click", () => changeStatus(draft, statusButton));
@@ -535,7 +691,7 @@
       ? el(
           "p",
           { className: "text-danger" },
-          (draft.status === "ready" ? "Не можна опублікувати: " : "Щоб позначити готовою: ") +
+          (draft.status === "ready" ? "Що виправити: " : "Щоб позначити готовою: ") +
             draft.readiness_errors.join(" "),
         )
       : null;
@@ -549,10 +705,15 @@
         "p",
         { className: "meta" },
         el("span", { className: statusClass }, statusText),
-        ` ${productName} · ${priceText} · ${categoryText} · ID ${draft.id}`,
+        " ", origin, ` · ${priceText} · ${categoryText} · ID ${draft.id}`,
       ),
       warning,
-      el("div", { className: "actions" }, editButton, statusButton, deleteButton),
+      published
+        ? el("div", { className: "actions" },
+            // The text of a live offer is changed on FunPay, not in the draft.
+            el("a", { className: "button-link btn-small", href: "/publications" }, "Керувати лотом у «Публікаціях»"),
+            deleteButton)
+        : el("div", { className: "actions" }, editButton, statusButton, deleteButton),
     );
   }
 
@@ -566,7 +727,12 @@
       return (
         text.includes(query) &&
         (!selectedStatus || draft.status === selectedStatus) &&
-        (!selectedProduct || String(draft.product_id) === selectedProduct)
+        (!selectedProduct ||
+          (selectedProduct === "copies"
+            ? draft.source_offer_id !== null && draft.source_kind !== "own"
+            : selectedProduct === "own"
+              ? draft.source_kind === "own"
+              : String(draft.product_id) === selectedProduct))
       );
     });
 

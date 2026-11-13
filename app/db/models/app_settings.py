@@ -1,7 +1,7 @@
 
 from decimal import Decimal
 
-from sqlalchemy import JSON, ForeignKey, Numeric
+from sqlalchemy import JSON, ForeignKey, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -23,3 +23,13 @@ class AppSettings(Base):
     )
     # Default filter of the market page (see OfferFilter).
     market_filters: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Background copying of competitor offers into the chosen categories.
+    auto_copy_enabled: Mapped[bool] = mapped_column(default=False, server_default="false")
+    # FunPay account currency as last seen on FunPay (prices of offers use it).
+    funpay_currency: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # Anti-spam pacing chosen in the UI; None = the .env default.
+    publish_min_delay_seconds: Mapped[float | None] = mapped_column(nullable=True)
+    publish_max_delay_seconds: Mapped[float | None] = mapped_column(nullable=True)
+    publish_daily_limit: Mapped[int | None] = mapped_column(nullable=True)
+    # What to do when the original of a copied lot disappears: off | notify | replace.
+    original_watch_mode: Mapped[str] = mapped_column(String(10), default="off", server_default="off")

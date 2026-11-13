@@ -12,19 +12,21 @@ from app.db.models import FunPayCategory, ListingDraft, Publication
 from app.db.models.category import CATEGORY_KIND_LOTS
 from app.db.models.publication import OFFER_STATE_ACTIVE, OFFER_STATE_INACTIVE
 from app.db.session import SessionLocal
+from app.services import publish_pacing
 from app.services.drafts import get_readiness_errors
 from app.services.funpay_publisher import (
     PermanentPublishError,
     PublishError,
     Publisher,
     PublishRequest,
+    UNCERTAIN_PUBLISH_MARKER,
 )
 
 logger = logging.getLogger(__name__)
 
 INTERRUPTED_MESSAGE = (
-    "Виконання перервано перезапуском застосунку. Лот міг бути створений: "
-    "перевір FunPay і повтори завдання — повтор не створить дубль."
+    f"{UNCERTAIN_PUBLISH_MARKER} Виконання перервано перезапуском застосунку. "
+    "Лот міг бути створений: перевір FunPay; автоматичне повторне створення заблоковано."
 )
 
 
@@ -59,9 +61,6 @@ def build_publish_request(
             )
         )
     )
-    if draft.source_offer_id is not None:
-        linked_offer_ids = linked_offer_ids | {draft.source_offer_id}
-
     return PublishRequest(
         node_id=category.funpay_id,
         linked_offer_ids=linked_offer_ids,
@@ -84,6 +83,13 @@ def build_publish_request(
         payment_msg=draft.payment_msg,
         payment_msg_en=draft.payment_msg_en,
         images=draft.images,
+        source_offer_id=draft.source_offer_id,
+        allow_create=not (publication.error_message or "").startswith(UNCERTAIN_PUBLISH_MARKER),
+        known_existing_offer_ids=(
+            frozenset(publication.source_offer_snapshot)
+            if publication.source_offer_snapshot is not None
+            else None
+        ),
     )
 
 
@@ -115,9 +121,13 @@ def process_due_publications(
     delay_between_seconds: float = 0,
     sleep: Callable[[float], None] = time.sleep,
     notify: Callable[[str], None] | None = None,
+    pacing: bool = False,
 ) -> int:
     """
     Обробляє готові до запуску завдання.
+
+    pacing=True: одна публікація за раз з випадковою антиспам-паузою між
+    публікаціями і денним лімітом (див. app/services/publish_pacing.py).
 
     publisher — функція реальної публікації на FunPay.
     Поки її не передано, завдання залишаються без змін.
@@ -131,6 +141,24 @@ def process_due_publications(
 
     if max_attempts < 1:
         raise ValueError("max_attempts повинен бути більшим за 0.")
+
+    if pacing:
+        with publish_pacing.try_exclusive_publish() as acquired:
+            if not acquired:
+                return 0
+            db = session_factory()
+            try:
+                reason = publish_pacing.blocking_reason(db)
+            finally:
+                db.close()
+            if reason:
+                logger.debug("Publication worker waits: %s", reason)
+                return 0
+            # After one offer the random pause applies, so take one per cycle.
+            return process_due_publications(
+                publisher, 1, session_factory, max_attempts, retry_delay_seconds,
+                0, sleep, notify, pacing=False,
+            )
 
     db = session_factory()
     try:
@@ -213,7 +241,16 @@ def _process_one(
 
         draft_title = draft.title
         request = build_publish_request(db, draft, publication)
-        result = publisher(request)
+        if getattr(publisher, "supports_before_save", False):
+            def persist_pre_save_snapshot(offers):
+                tracked = db.get(Publication, publication_id)
+                if tracked is not None:
+                    tracked.source_offer_snapshot = [offer.offer_id for offer in offers]
+                    db.commit()
+
+            result = publisher(request, before_save=persist_pre_save_snapshot)
+        else:
+            result = publisher(request)
 
     except Exception as exc:
         db.rollback()
@@ -277,12 +314,16 @@ def _record_failure(
     max_attempts: int,
     retry_delay_seconds: int,
 ) -> None:
+    was_uncertain = (publication.error_message or "").startswith(UNCERTAIN_PUBLISH_MARKER)
     if isinstance(exc, PublishError):
         message = exc.message
     else:
         # Unknown errors are not retried: the offer state is unclear.
         logger.exception("Unexpected error in publication %s", publication.id)
         message = f"{type(exc).__name__}: {exc}"
+
+    if was_uncertain and not message.startswith(UNCERTAIN_PUBLISH_MARKER):
+        message = f"{UNCERTAIN_PUBLISH_MARKER} {message} Автоматичне створення залишається заблокованим; потрібна ручна звірка."
 
     retry = (
         isinstance(exc, PublishError)

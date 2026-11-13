@@ -41,8 +41,8 @@ async def publication_worker_loop() -> None:
         limit=batch_size,
         max_attempts=settings.PUBLICATION_MAX_ATTEMPTS,
         retry_delay_seconds=settings.PUBLICATION_RETRY_DELAY_SECONDS,
-        delay_between_seconds=settings.PUBLICATION_DELAY_BETWEEN_SECONDS,
         notify=notify,
+        pacing=True,
     )
 
     recovered = await asyncio.to_thread(recover_interrupted_publications)

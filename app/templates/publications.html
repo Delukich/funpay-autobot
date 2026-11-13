@@ -1,19 +1,20 @@
 {% extends "base.html" %}
 
 {% block title %}Публікації{% endblock %}
-{% block eyebrow %}Черга FunPay{% endblock %}
+{% block eyebrow %}Черга і твої лоти{% endblock %}
 {% block lead %}
 <p class="lead">
-  Готова чернетка потрапляє в чергу, і фоновий worker створює лот на FunPay.
-  Публікація вважається успішною лише тоді, коли лот знайдено серед твоїх лотів.
+  Готова чернетка ставиться в чергу, і застосунок сам створює лот на FunPay.
+  Тут же видно всі опубліковані лоти (зокрема з автокопіювання): їх можна змінити або видалити.
 </p>
 {% endblock %}
 
 {% block content %}
 {% if not worker_enabled %}
 <p class="notice">
-  Фоновий worker вимкнено: завдання чекатимуть у черзі. Увімкни
-  <code>PUBLICATION_WORKER_ENABLED=true</code> у .env і перезапусти застосунок.
+  Фонова публікація черги вимкнена: нові завдання чекатимуть, поки її не ввімкнути
+  (<code>PUBLICATION_WORKER_ENABLED=true</code> у .env і перезапуск застосунку).
+  Автокопіювання від цього не залежить — воно вмикається на своїй сторінці.
 </p>
 {% endif %}
 
@@ -31,7 +32,7 @@
     <div class="field">
       <label for="publication-mode">Спосіб</label>
       <select id="publication-mode">
-        <option value="auto">Автоматично (worker)</option>
+        <option value="auto">Автоматично (застосунок опублікує сам)</option>
         <option value="manual">Вручну: я розміщу лот сам</option>
       </select>
     </div>
@@ -57,7 +58,7 @@
 
 <section id="manual-panel" class="panel" hidden>
   <h2 id="manual-heading">Ручне розміщення</h2>
-  <p class="muted">
+  <p id="manual-instructions" class="muted">
     Відкрий форму FunPay, перенеси дані, збережи лот і встав сюди його ID або
     посилання на нього. Застосунок перевірить, що лот є серед твоїх лотів.
   </p>
@@ -155,6 +156,7 @@
     missing: ["Не знайдено на FunPay", "badge badge-danger"],
     deleted: ["Видалено", "badge"],
   };
+  const UNCERTAIN_PUBLISH_MARKER = "[FUNPAY_RESULT_UNCERTAIN]";
 
   let draftsById = new Map();
 
@@ -176,12 +178,23 @@
     draftsById = new Map(drafts.map((draft) => [draft.id, draft]));
 
     const ready = drafts.filter((draft) => draft.status === "ready");
-    draftSelect.disabled = ready.length === 0;
+    const publishable = ready.filter((draft) => !draft.readiness_errors.length);
+    const needsFix = ready.filter((draft) => draft.readiness_errors.length);
+    draftSelect.disabled = publishable.length === 0;
     draftSelect.replaceChildren(
-      el("option", { value: "" }, ready.length ? "Обери чернетку" : "Немає готових чернеток"),
-      ...ready.map((draft) => el("option", { value: draft.id }, `#${draft.id} — ${draft.title}`)),
+      el("option", { value: "" }, publishable.length ? "Обери чернетку" : "Немає готових чернеток"),
+      ...publishable.map((draft) => el("option", { value: draft.id }, `#${draft.id} — ${draft.title}`)),
+      // Shown but not selectable: the task would fail right away.
+      ...needsFix.map((draft) => el("option", { value: draft.id, disabled: true },
+        `#${draft.id} — ${draft.title} (потребує правок у «Чернетках»)`)),
     );
   }
+
+  const ORIGINAL_STATES = {
+    alive: ["Оригінал на місці", "badge badge-success"],
+    suspect: ["Оригінал зник? перевіряю", "badge badge-warning"],
+    gone: ["Оригінал зник", "badge badge-danger"],
+  };
 
   function resultCell(publication) {
     const cell = el("td");
@@ -197,6 +210,17 @@
 
       const state = OFFER_STATES[publication.offer_state];
       if (state) cell.append(" ", el("span", { className: state[1] }, state[0]));
+      const original = ORIGINAL_STATES[publication.original_state];
+      if (publication.replaced_at) {
+        cell.append(" ", el("span", { className: "badge badge-warning" }, "Замінено: оригінал зник"));
+        if (publication.replaced_by_offer_id) {
+          cell.append(el("span", { className: "cell-note" }, "Новий лот: ",
+            el("a", { href: `https://funpay.com/lots/offer?id=${publication.replaced_by_offer_id}`,
+              target: "_blank", rel: "noopener noreferrer" }, `#${publication.replaced_by_offer_id}`)));
+        }
+      } else if (original) {
+        cell.append(" ", el("span", { className: original[1] }, original[0]));
+      }
 
       const details = [];
       if (publication.offer_price !== null) details.push(`ціна ${formatMoney(publication.offer_price)}`);
@@ -205,7 +229,10 @@
       if (details.length) cell.append(el("span", { className: "cell-note" }, details.join(" · ")));
     }
     if (publication.error_message) {
-      cell.append(el("span", { className: "cell-note" }, publication.error_message));
+      const message = publication.error_message.startsWith(UNCERTAIN_PUBLISH_MARKER)
+        ? publication.error_message.slice(UNCERTAIN_PUBLISH_MARKER.length).trim()
+        : publication.error_message;
+      cell.append(el("span", { className: "cell-note" }, message));
     }
     if (publication.status === "pending" && publication.next_attempt_at) {
       cell.append(
@@ -247,9 +274,25 @@
     }
 
     if (publication.status === "failed") {
-      const retry = el("button", { type: "button", className: "btn-small" }, "Повторити");
+      if ((publication.error_message || "").startsWith(UNCERTAIN_PUBLISH_MARKER)) {
+        const reconcile = el("button", { type: "button", className: "btn-small btn-primary" }, "Звірити знайдений лот");
+        reconcile.addEventListener("click", () => openManualPanel(publication));
+        actions.append(reconcile);
+      }
+      const retry = el(
+        "button",
+        { type: "button", className: "btn-small" },
+        (publication.error_message || "").startsWith(UNCERTAIN_PUBLISH_MARKER) ? "Повторити звірку" : "Повторити",
+      );
       retry.addEventListener("click", () =>
-        runAction(retry, `/api/publications/${publication.id}/retry`, "POST", `Завдання #${publication.id} знову в черзі.`),
+        runAction(
+          retry,
+          `/api/publications/${publication.id}/retry`,
+          "POST",
+          (publication.error_message || "").startsWith(UNCERTAIN_PUBLISH_MARKER)
+            ? `Завдання #${publication.id} повторно звіряється без створення нового лота.`
+            : `Завдання #${publication.id} знову в черзі.`,
+        ),
       );
       actions.append(retry);
     }
@@ -297,7 +340,17 @@
     manualPanel.hidden = false;
     manualFields.replaceChildren();
     setMessage(manualMessage, "Завантажуємо дані...");
-    document.getElementById("manual-heading").textContent = `Ручне розміщення — завдання #${publication.id}`;
+    const uncertain = (publication.error_message || "").startsWith(UNCERTAIN_PUBLISH_MARKER);
+    document.getElementById("manual-heading").textContent = uncertain
+      ? `Звірка невизначеного результату — завдання #${publication.id}`
+      : `Ручне розміщення — завдання #${publication.id}`;
+    document.getElementById("manual-instructions").textContent = uncertain
+      ? "Знайди вже створений лот у власних оголошеннях FunPay та вкажи його ID. Новий лот тут створювати не потрібно. Застосунок перевірить акаунт, категорію й усі поля перед прив'язкою."
+      : "Відкрий форму FunPay, перенеси дані, збережи лот і встав сюди його ID або посилання на нього. Застосунок перевірить, що лот є серед твоїх лотів.";
+    document.getElementById("manual-form-link").parentElement.hidden = uncertain;
+    document.querySelector("#manual-confirm-form button[type='submit']").textContent = uncertain
+      ? "Підтвердити знайдений лот"
+      : "Підтвердити розміщення";
 
     try {
       const data = await requestJson(`/api/publications/${publication.id}/manual-data`);
@@ -350,8 +403,11 @@
       type: "number", min: "0.01", step: "0.01",
       value: publication.offer_price ?? "", ariaLabel: "Ціна",
     });
+    // Services and fixed packages have no quantity on FunPay.
+    const noAmount = publication.offer_amount === null || publication.offer_amount === undefined;
     const amount = el("input", {
-      type: "number", min: "0", step: "1",
+      type: "number", min: "0", step: "1", disabled: noAmount,
+      placeholder: noAmount ? "немає в цій категорії" : "",
       value: publication.offer_amount ?? "", ariaLabel: "Наявність",
     });
     const active = el("input", {
