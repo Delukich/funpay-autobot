@@ -33,3 +33,5 @@ class AppSettings(Base):
     publish_daily_limit: Mapped[int | None] = mapped_column(nullable=True)
     # What to do when the original of a copied lot disappears: off | notify | replace.
     original_watch_mode: Mapped[str] = mapped_column(String(10), default="off", server_default="off")
+    # Copies cost the competitor's buyer price times this (None = 1, same price).
+    copy_price_multiplier: Mapped[Decimal | None] = mapped_column(Numeric(6, 3), nullable=True)

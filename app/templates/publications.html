@@ -360,7 +360,7 @@
         copyRow("Короткий опис (англ.)", data.title_en),
         copyRow("Детальний опис (рос.)", data.description),
         copyRow("Детальний опис (англ.)", data.description_en),
-        copyRow("Ціна", data.price),
+        copyRow(`Ціна${currencySuffix()}`, data.price),
         copyRow("Наявність", data.amount),
         copyRow("Активне", data.make_active ? "так" : "ні"),
         ...Object.entries(data.extra_fields).map(([name, value]) => copyRow(name, value)),
@@ -419,7 +419,7 @@
     const editor = el(
       "div",
       { className: "offer-editor" },
-      el("label", { className: "field" }, "Ціна", price),
+      el("label", { className: "field" }, `Ціна${currencySuffix()}`, price),
       el("label", { className: "field" }, "Наявність", amount),
       el("label", { className: "check" }, active, "Активний"),
       el("div", { className: "actions" }, save, cancel),

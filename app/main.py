@@ -116,6 +116,21 @@ def static_url(name: str) -> str:
 templates.env.globals["static_url"] = static_url
 
 
+def price_context() -> dict:
+    """FunPay account currency and copy price multiplier for page scripts."""
+    from app.db.session import SessionLocal
+    from app.services.app_settings import funpay_currency, price_multiplier
+
+    try:
+        with SessionLocal() as db:
+            return {"currency": funpay_currency(db) or "", "multiplier": float(price_multiplier(db))}
+    except Exception:  # the page must render even without the database
+        return {"currency": "", "multiplier": 1.0}
+
+
+templates.env.globals["price_context"] = price_context
+
+
 def render_page(request: Request, name: str, active_page: str, **context):
     return templates.TemplateResponse(
         request=request,

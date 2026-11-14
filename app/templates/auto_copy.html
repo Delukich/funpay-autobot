@@ -26,6 +26,7 @@
     <div class="stat"><span>Опубліковано за 24 год</span><strong id="state-today">—</strong></div>
     <div class="stat"><span>Наступна публікація</span><strong id="state-wait">—</strong></div>
     <div class="stat"><span>Пауза між лотами</span><strong id="state-delay">—</strong></div>
+    <div class="stat"><span>Ціна копії</span><strong id="state-multiplier">—</strong></div>
   </div>
   <div class="actions">
     <button id="toggle-button" type="button" class="btn-primary">Увімкнути</button>
@@ -60,6 +61,27 @@
       </div>
     </form>
     <p id="pacing-message" class="message" role="status"></p>
+  </details>
+
+  <details id="multiplier-box" class="pacing-box">
+    <summary>Ціна копій (множник)</summary>
+    <p class="field-hint">
+      Ціна нового лота для покупця = ціна конкурента × множник. <strong>1</strong> — така сама ціна,
+      <strong>1.2</strong> — на 20% дорожче, <strong>0.95</strong> — на 5% дешевше. Діє на <strong>будь-яке</strong>
+      копіювання: автокопіювання, кнопку на «Ринку» і автозаміну. Комісію FunPay бот враховує сам.
+      Уже опубліковані лоти не змінюються. Ціни — у валюті акаунта FunPay<span data-currency-label></span>.
+    </p>
+    <form id="multiplier-form" class="form-grid">
+      <div class="field">
+        <label for="multiplier-input">Множник</label>
+        <input id="multiplier-input" type="number" min="0.5" max="5" step="0.01" required />
+        <p id="multiplier-example" class="field-hint"></p>
+      </div>
+      <div class="actions span-all">
+        <button type="submit" class="btn-primary">Зберегти</button>
+      </div>
+    </form>
+    <p id="multiplier-message" class="message" role="status"></p>
   </details>
 </section>
 
@@ -122,8 +144,8 @@
     ["max_rating", "Рейтинг до, ★", { min: 0, max: 5, step: 1 }],
     ["min_reviews", "Відгуків від", { min: 0, step: 1 }],
     ["max_reviews", "Відгуків до", { min: 0, step: 1 }],
-    ["min_price", "Ціна від", { min: 0, step: 0.01, decimal: true }],
-    ["max_price", "Ціна до", { min: 0, step: 0.01, decimal: true }],
+    ["min_price", `Ціна від${currencySuffix()}`, { min: 0, step: 0.01, decimal: true }],
+    ["max_price", `Ціна до${currencySuffix()}`, { min: 0, step: 0.01, decimal: true }],
   ];
   const CHECK_FIELDS = [
     ["online_only", "Лише продавці онлайн"],
@@ -232,6 +254,43 @@
     if (event.target.open && state) fillPacingForm(state.pacing);
   });
 
+  // --- price multiplier --------------------------------------------------------
+  const multiplierInput = document.getElementById("multiplier-input");
+  function showMultiplierExample() {
+    const value = Number(multiplierInput.value);
+    document.getElementById("multiplier-example").textContent = value > 0
+      ? `Приклад: конкурент 100.00 ${accountCurrency()} → твій лот ${formatMoney(100 * value)} для покупця.`
+      : "";
+  }
+  multiplierInput.addEventListener("input", showMultiplierExample);
+  function fillMultiplierForm(value) {
+    multiplierInput.value = Number(value);
+    showMultiplierExample();
+  }
+  document.getElementById("multiplier-box").addEventListener("toggle", (event) => {
+    if (event.target.open && state) fillMultiplierForm(state.price_multiplier);
+  });
+  document.getElementById("multiplier-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const message = document.getElementById("multiplier-message");
+    const value = Number(multiplierInput.value);
+    if (!(value >= 0.5 && value <= 5)) {
+      setMessage(message, "Множник має бути від 0.5 до 5.", "error");
+      return;
+    }
+    try {
+      state = await requestJson("/api/auto-copy/price-multiplier", {
+        method: "PUT", body: { multiplier: value.toFixed(3) },
+      });
+      window.PRICE_CONTEXT.multiplier = Number(state.price_multiplier);
+      fillMultiplierForm(state.price_multiplier);
+      render();
+      setMessage(message, "Збережено. Нові копії матимуть таку ціну.", "success");
+    } catch (error) {
+      setMessage(message, error.message, "error");
+    }
+  });
+
   document.getElementById("pacing-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const message = document.getElementById("pacing-message");
@@ -278,6 +337,10 @@
       `${formatSeconds(pacing.min_delay_seconds)}–${formatSeconds(pacing.max_delay_seconds)}`;
     // Do not overwrite values the user is typing.
     if (!document.getElementById("pacing-box").open) fillPacingForm(pacing);
+    const multiplier = Number(state.price_multiplier);
+    document.getElementById("state-multiplier").textContent =
+      multiplier === 1 ? "як у конкурента" : `×${multiplier}`;
+    if (!document.getElementById("multiplier-box").open) fillMultiplierForm(multiplier);
     const toggle = document.getElementById("toggle-button");
     toggle.textContent = state.enabled ? "Вимкнути автокопіювання" : "Увімкнути автокопіювання";
     toggle.className = state.enabled ? "btn-danger" : "btn-primary";
@@ -340,7 +403,10 @@
           stateLabel ? el("span", { className: `${stateClass} badge-inline`, textContent: stateLabel }) : null),
         el("td", {}, item.seller || "—", flags ? el("div", { className: "muted", textContent: flags }) : null),
         el("td", { className: "nowrap" }, item.rating ? `${item.rating}★` : "—", ` · ${item.reviews}`),
-        el("td", { className: "nowrap" }, formatMoney(item.price)),
+        el("td", { className: "nowrap" }, formatMoney(item.price),
+          priceMultiplier() !== 1 && item.price !== null
+            ? el("div", { className: "muted", textContent: `твоя: ${formatMoney(Number(item.price) * priceMultiplier())}` })
+            : null),
       ));
     }
     box.append(el("div", { className: "table-wrap" }, el("table", { className: "table" },

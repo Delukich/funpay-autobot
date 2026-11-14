@@ -42,11 +42,11 @@
           <input id="max-reviews" data-filter="max_reviews" type="number" min="0" step="1" placeholder="без обмежень" />
         </div>
         <div class="field">
-          <label for="min-price">Ціна від</label>
+          <label for="min-price">Ціна від<span data-currency-label></span></label>
           <input id="min-price" data-filter="min_price" data-decimal type="number" min="0" step="0.01" />
         </div>
         <div class="field">
-          <label for="max-price">Ціна до</label>
+          <label for="max-price">Ціна до<span data-currency-label></span></label>
           <input id="max-price" data-filter="max_price" data-decimal type="number" min="0" step="0.01" placeholder="без обмежень" />
         </div>
       </div>
@@ -408,6 +408,9 @@
           : null,
         el("p", { className: "muted" },
           `Ціна ${formatMoney(source.market.price, source.market.currency || "")}` +
+          (source.target_price !== null && Number(source.price_multiplier) !== 1
+            ? ` → твій лот ${formatMoney(source.target_price, source.market.currency || "")} (×${Number(source.price_multiplier)})`
+            : "") +
           (source.market.amount ? ` · наявність ${source.market.amount}` : "")),
         el("pre", { className: "copy-text" },
           [source.detail.short_description, source.detail.description].filter(Boolean).join("\n\n")),
@@ -423,7 +426,7 @@
           return;
         }
         if (!confirm(`Опублікувати на FunPay лот «${body.ru.title}» за ` +
-          `${formatMoney(source.market.price, source.market.currency || "")}? Лот одразу стане активним.`)) return;
+          `${formatMoney(source.target_price ?? source.market.price, source.market.currency || "")} для покупця? Лот одразу стане активним.`)) return;
         publish.disabled = true;
         setMessage(status, "Публікую лот…");
         try {
@@ -463,10 +466,12 @@
     const row = button.closest("tr");
     const output = row.querySelector("[data-copy-status]");
     const offer = analysis.top_offers.find((item) => String(item.offer_id) === button.dataset.offerId);
-    const priceText = offer ? formatMoney(offer.price, analysis.currency || "") : "";
+    const priceText = offer ? formatMoney(Number(offer.price) * priceMultiplier(), analysis.currency || "") : "";
     if (!confirm(
       `Опублікувати на FunPay власний лот — копію «${offer ? offer.title : button.dataset.offerId}»` +
-      (priceText ? ` за ${priceText}` : "") + "? AI перепише текст, лот одразу стане активним."
+      (priceText ? ` за ${priceText} для покупця` : "") +
+      (priceMultiplier() !== 1 ? ` (ціна конкурента ×${priceMultiplier()})` : "") +
+      "? AI перепише текст, лот одразу стане активним."
     )) return;
     button.disabled = true;
     setMessage(output, "Генеруємо тексти через AI, готуємо параметри й публікуємо лот…");

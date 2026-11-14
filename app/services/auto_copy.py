@@ -176,7 +176,7 @@ def _num(value) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def criteria_summary(filters: OfferFilter, sort: str) -> str:
+def criteria_summary(filters: OfferFilter, sort: str, currency: str | None = None) -> str:
     """Human-readable criteria, e.g. "★ від 4 · відгуків від 50 · ціна 1–10"."""
     parts = []
 
@@ -190,7 +190,7 @@ def criteria_summary(filters: OfferFilter, sort: str) -> str:
 
     span(filters.min_rating, filters.max_rating, "рейтинг", "★")
     span(filters.min_reviews, filters.max_reviews, "відгуків")
-    span(filters.min_price, filters.max_price, "ціна")
+    span(filters.min_price, filters.max_price, "ціна", f" {currency}" if currency else "")
     if filters.online_only:
         parts.append("лише онлайн")
     if filters.auto_delivery_only:

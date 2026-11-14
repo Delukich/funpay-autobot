@@ -1,6 +1,7 @@
 """Small helpers around the single AppSettings row."""
 
 import logging
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy.orm import Session
 
@@ -37,3 +38,21 @@ def remember_funpay_currency(db: Session, currency: str | None) -> None:
 def funpay_currency(db: Session) -> str | None:
     app = db.get(AppSettings, 1)
     return app.funpay_currency if app else None
+
+
+MIN_PRICE_MULTIPLIER = Decimal("0.5")
+MAX_PRICE_MULTIPLIER = Decimal("5")
+
+
+def price_multiplier(db: Session) -> Decimal:
+    """How much more (or less) than the competitor our copies cost; 1 = same."""
+    app = db.get(AppSettings, 1)
+    value = getattr(app, "copy_price_multiplier", None) if app else None
+    return Decimal(value) if value else Decimal("1")
+
+
+def copy_target_price(competitor_price: Decimal, multiplier: Decimal) -> Decimal:
+    """Buyer price our copy aims at: the competitor's buyer price x multiplier."""
+    return (Decimal(competitor_price) * Decimal(multiplier)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )

@@ -54,12 +54,35 @@ function setMessage(element, text, kind = "") {
   element.classList.toggle("is-success", kind === "success");
 }
 
+// FunPay account currency (every offer price on FunPay is in it).
+function accountCurrency() {
+  return (window.PRICE_CONTEXT && window.PRICE_CONTEXT.currency) || "";
+}
+
+function priceMultiplier() {
+  const value = Number(window.PRICE_CONTEXT && window.PRICE_CONTEXT.multiplier);
+  return Number.isFinite(value) && value > 0 ? value : 1;
+}
+
+// Without an explicit currency the account currency is shown.
 function formatMoney(value, currency = "") {
   if (value === null || value === undefined || value === "") return "—";
   const amount = Number(value);
   if (!Number.isFinite(amount)) return "—";
-  return `${amount.toFixed(2)} ${currency}`.trim();
+  return `${amount.toFixed(2)} ${currency || accountCurrency()}`.trim();
 }
+
+// "(₽)" for price labels; empty while the currency is unknown.
+function currencySuffix() {
+  const currency = accountCurrency();
+  return currency ? ` (${currency})` : "";
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  for (const label of document.querySelectorAll("[data-currency-label]")) {
+    label.textContent = currencySuffix();
+  }
+});
 
 function formatDate(value) {
   if (!value) return "—";

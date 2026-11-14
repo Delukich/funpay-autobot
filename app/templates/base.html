@@ -39,6 +39,7 @@
       {% block content %}{% endblock %}
     </main>
 
+    <script>window.PRICE_CONTEXT = {{ price_context() | tojson }};</script>
     <script src="{{ static_url('app.js') }}"></script>
     {% block scripts %}{% endblock %}
   </body>

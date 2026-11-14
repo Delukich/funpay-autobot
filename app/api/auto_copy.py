@@ -19,6 +19,12 @@ from app.db.models.auto_copy import AUTO_COPY_ACTIVE, AUTO_COPY_DONE
 from app.db.models.category import CATEGORY_KIND_LOTS
 from app.db.session import get_db
 from app.services import publish_pacing
+from app.services.app_settings import (
+    MAX_PRICE_MULTIPLIER,
+    MIN_PRICE_MULTIPLIER,
+    funpay_currency,
+    price_multiplier,
+)
 from app.services.auto_copy import (
     SORT_LABELS,
     already_copied,
@@ -76,6 +82,9 @@ class PacingUpdate(BaseModel):
 
 class AutoCopyRead(BaseModel):
     enabled: bool
+    # Copies cost the competitor's buyer price times this.
+    price_multiplier: Decimal
+    currency: str | None
     funpay_configured: bool
     pacing: PacingRead
     sort_labels: dict[str, str]
@@ -104,6 +113,10 @@ class PreviewRead(BaseModel):
     queued: int
     criteria: str
     items: list[CandidateRead]
+
+
+class MultiplierUpdate(BaseModel):
+    multiplier: Decimal = Field(ge=MIN_PRICE_MULTIPLIER, le=MAX_PRICE_MULTIPLIER, decimal_places=3)
 
 
 class EnabledUpdate(BaseModel):
@@ -140,7 +153,7 @@ def _serialize(db: Session, entry: AutoCopyCategory) -> AutoCopyCategoryRead:
         filters=OfferFilterRead(**entry_filter_data(entry, app_settings)),
         filters_from_market=entry.filters is None,
         sort_by=entry_sort(entry),
-        criteria=criteria_summary(entry_filter(entry, app_settings), entry_sort(entry)),
+        criteria=criteria_summary(entry_filter(entry, app_settings), entry_sort(entry), funpay_currency(db)),
         copied_count=copied_count(db, entry.category_id),
         status=entry.status,
         skipped_count=len(entry.skipped_offer_ids or []),
@@ -169,6 +182,8 @@ def get_auto_copy(db: Session = Depends(get_db)):
     current = publish_pacing.limits(db)
     return AutoCopyRead(
         enabled=app_settings.auto_copy_enabled,
+        price_multiplier=price_multiplier(db),
+        currency=funpay_currency(db),
         funpay_configured=bool(settings.FUNPAY_GOLDEN_KEY),
         pacing=PacingRead(
             published_last_24h=publish_pacing.saves_last_24h(db),
@@ -187,6 +202,15 @@ def get_auto_copy(db: Session = Depends(get_db)):
 def set_enabled(data: EnabledUpdate, db: Session = Depends(get_db)):
     app_settings = get_or_create_settings(db)
     app_settings.auto_copy_enabled = data.enabled
+    db.commit()
+    return get_auto_copy(db)
+
+
+@router.put("/price-multiplier", response_model=AutoCopyRead)
+def set_price_multiplier(data: MultiplierUpdate, db: Session = Depends(get_db)):
+    """Price of new copies = competitor buyer price x multiplier (every way of copying)."""
+    app_settings = get_or_create_settings(db)
+    app_settings.copy_price_multiplier = None if data.multiplier == 1 else data.multiplier
     db.commit()
     return get_auto_copy(db)
 
@@ -324,5 +348,5 @@ def preview_category(
             ))
     return PreviewRead(
         total=overview.total, matched=overview.matched, excluded=overview.excluded,
-        queued=queued, criteria=criteria_summary(filters, sort), items=items,
+        queued=queued, criteria=criteria_summary(filters, sort, funpay_currency(db)), items=items,
     )
