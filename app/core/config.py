@@ -70,6 +70,7 @@ class Settings(BaseSettings):
     # Optional Telegram notifications about publication results.
     TELEGRAM_BOT_TOKEN: str | None = None
     TELEGRAM_CHAT_ID: str | None = None
+    TELEGRAM_ALLOWED_USER_IDS: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",

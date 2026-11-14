@@ -112,3 +112,17 @@ def test_extracts_all_images():
         "https://example.com/image2.jpg",
         "https://example.com/image3.jpg",
     ]
+
+
+def test_empty_or_invalid_html_returns_empty_detail():
+    for html in ("", "<html><body>Offer not found</body></html>"):
+        detail = parse_offer_detail(html)
+
+        assert detail.offer_id is None
+        assert detail.seller_id is None
+        assert detail.seller is None
+        assert detail.auto_delivery is False
+        assert detail.params == {}
+        assert detail.short_description == ""
+        assert detail.description == ""
+        assert detail.images == []

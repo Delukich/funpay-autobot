@@ -3,17 +3,15 @@
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import funpay_client
-from app.db.models import FunPayCategory
 from app.db.session import get_db
-from app.services.app_settings import funpay_currency
 from app.services.funpay_categories import get_subcategory_with_game
-from app.services.funpay_publisher import funpay_errors
-from app.services.market import cached_page_and_form
+from app.services.app_settings import funpay_currency
 from app.services.originals import find_originals
+from app.services.original_details import get_original_details
 
 router = APIRouter(prefix="/api/originals", tags=["originals"])
 
@@ -59,7 +57,7 @@ class OriginalDetailRead(BaseModel):
     params: dict[str, str]
     short_description: str
     description: str
-    images: list[str] = []
+    images: list[str] = Field(default_factory=list)
 
 
 @router.get("/search", response_model=OriginalSearchRead)
@@ -100,35 +98,19 @@ def original_details(
     category_id: int | None = Query(default=None, gt=0),
     db: Session = Depends(get_db),
 ):
-    """Live data of the original offer: seller, description and, if it is still
-    listed in the category, its current price and stock (reads FunPay)."""
+    """Return live details of the original FunPay offer."""
     if offer_id <= 0:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Некоректний ID лота.")
-    market_offer = None
-    with funpay_client() as client, funpay_errors():
-        detail = client.get_offer_detail(offer_id)
-        category = db.get(FunPayCategory, category_id) if category_id else None
-        if category is not None:
-            page, _form = cached_page_and_form(client, category.id, category.funpay_id)
-            market_offer = next((o for o in page.offers if o.offer_id == offer_id), None)
-    if detail.offer_id is not None and detail.offer_id != offer_id:
-        # FunPay redirects deleted offers to another page.
-        detail = None
-    seller_id = (detail.seller_id if detail else None) or (market_offer.seller_id if market_offer else None)
-    return OriginalDetailRead(
-        offer_id=offer_id,
-        url=offer_url(offer_id),
-        available=detail is not None or market_offer is not None,
-        seller=(detail.seller if detail else None) or (market_offer.seller if market_offer else None),
-        seller_id=seller_id,
-        seller_url=f"https://funpay.com/users/{seller_id}/" if seller_id else None,
-        title=market_offer.title if market_offer else None,
-        price=market_offer.price if market_offer else None,
-        amount=market_offer.amount if market_offer else None,
-        currency=(market_offer.currency if market_offer else None) or funpay_currency(db),
-        auto_delivery=bool(detail.auto_delivery) if detail else bool(market_offer and market_offer.auto_delivery),
-        params=dict(detail.params) if detail else {},
-        short_description=detail.short_description if detail else "",
-        description=detail.description if detail else "",
-        images=list(getattr(detail, "images", None) or []) if detail else [],
-    )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="??????????? ID ????.",
+        )
+
+    with funpay_client() as client:
+        result = get_original_details(
+            db=db,
+            client=client,
+            offer_id=offer_id,
+            category_id=category_id,
+        )
+
+    return OriginalDetailRead(**result)
