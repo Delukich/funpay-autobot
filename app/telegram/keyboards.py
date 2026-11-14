@@ -51,6 +51,7 @@ def auto_copy_menu_keyboard(enabled: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [toggle],
         [_button("📋 Категорії", "list")],
+        [_button("🎛 Загальні критерії", "cr:0")],
         [_button("💰 Ціна копій", "pm"), _button("⏱ Пауза і ліміт", "pc")],
         [_button("🔄 Оновити", "menu")],
         [_button(MAIN_MENU_TEXT, "home")],
@@ -212,7 +213,12 @@ def auto_copy_criteria_keyboard(entry) -> InlineKeyboardMarkup:
     blocked = sum(len(part) for part in entry.filters.to_filter().blocked)
     rows.append([_button(f"🚫 Чорний список ({blocked})", f"cb:{entry.id}")])
     rows.append([_button(f"↕️ Порядок: {SORT_OPTIONS.get(entry.sort_by, entry.sort_by)}", f"so:{entry.id}")])
-    rows.append([_button("↩️ Як типовий фільтр «Ринку»", f"cm:{entry.id}")])
+    if entry.id == 0:  # the common criteria
+        rows.append([_button("↩️ Як фільтр «Ринку»", "cm:0")])
+        rows.append([_button("⬅️ До меню автокопіювання", "menu")])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
+    if entry.own_filters or entry.own_sort:
+        rows.append([_button("🌐 Використовувати загальні", f"cm:{entry.id}")])
     rows.append([_button("👀 Що буде скопійовано", f"pv:{entry.id}:0")])
     rows.append([_button("⬅️ До категорії", f"c:{entry.id}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)

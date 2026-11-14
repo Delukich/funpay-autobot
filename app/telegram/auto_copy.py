@@ -23,7 +23,7 @@ from app.db.models.category import CATEGORY_KIND_LOTS
 from app.db.session import SessionLocal
 from app.services import publish_pacing
 from app.services.app_settings import funpay_currency
-from app.services.auto_copy import entry_filter_data
+from app.services.auto_copy import common_filter_data, entry_filter_data
 from app.services.funpay_categories import (
     get_subcategory_with_game,
     search_funpay_games,
@@ -174,34 +174,53 @@ async def subcategory_option(category_id: int) -> SubcategoryOption | None:
 
 # --- criteria, order and restart of one category ---------------------------------
 
-def _filters_update(entry_id: int, changes: dict | None):
-    """Apply `changes` to the category's criteria (None = the market page default)."""
+# entry_id COMMON = the common criteria of every category without its own.
+COMMON = 0
+
+
+def _filters_update(entry_id: int, changes: dict):
+    """Apply `changes` on top of the criteria in effect; the rest stay.
+
+    For a category that follows the common criteria this gives it its own
+    criteria (a copy of the common ones with the change).
+    """
     def action(db):
         app_settings = get_or_create_settings(db)
-        if changes is None:
-            data = dict(app_settings.market_filters or {})
+        if entry_id == COMMON:
+            current = common_filter_data(app_settings)
         else:
-            data = {**entry_filter_data(api._get_entry(db, entry_id), app_settings), **changes}
+            current = entry_filter_data(api._get_entry(db, entry_id), app_settings)
         try:
-            filters = api.OfferFilterRead(**data)
+            filters = api.OfferFilterRead(**{**current, **changes})
         except ValidationError as exc:
             raise AutoCopyActionError("Некоректне значення критерію.") from exc
+        if entry_id == COMMON:
+            return api.set_common_criteria(api.CommonCriteriaUpdate(filters=filters), db)
         return api.update_category(entry_id, api.CategoryUpdate(filters=filters), db)
 
     return action
 
 
 async def update_filters(entry_id: int, changes: dict) -> api.AutoCopyRead:
-    """Change some criteria; the rest stay. Low > high is refused like in the web panel."""
+    """Change some criteria. Low > high is refused like in the web panel."""
     return await _run(_filters_update(entry_id, changes))
 
 
 async def reset_filters(entry_id: int) -> api.AutoCopyRead:
-    """Criteria = the current default filter of the market page."""
-    return await _run(_filters_update(entry_id, None))
+    """A category: drop its own criteria and order (follow the common ones).
+    The common criteria: take the market page filter."""
+    def action(db):
+        if entry_id != COMMON:
+            return api.update_category(entry_id, api.CategoryUpdate(use_common=True), db)
+        market = api.OfferFilterRead(**(get_or_create_settings(db).market_filters or {}))
+        return api.set_common_criteria(api.CommonCriteriaUpdate(filters=market), db)
+
+    return await _run(action)
 
 
 async def set_sort(entry_id: int, sort_by: str) -> api.AutoCopyRead:
+    if entry_id == COMMON:
+        return await _run(lambda db: api.set_common_criteria(api.CommonCriteriaUpdate(sort_by=sort_by), db))
     return await _run(_update(entry_id, api.CategoryUpdate(sort_by=sort_by)))
 
 

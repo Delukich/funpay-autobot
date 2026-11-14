@@ -34,7 +34,9 @@ def test_card_opens_criteria_screen(db):
     for code in ("rmin", "rmax", "vmin", "vmax", "pmin", "pmax"):
         assert f"ac:cn:{entry_id}:{code}" in buttons
     assert {f"ac:ct:{entry_id}:on", f"ac:ct:{entry_id}:ad", f"ac:ct:{entry_id}:rent",
-            f"ac:cb:{entry_id}", f"ac:so:{entry_id}", f"ac:cm:{entry_id}"} <= set(buttons)
+            f"ac:cb:{entry_id}", f"ac:so:{entry_id}", f"ac:pv:{entry_id}:0"} <= set(buttons)
+    # A new category follows the common criteria: nothing to go back to.
+    assert "загальні критерії" in text and f"ac:cm:{entry_id}" not in buttons
     assert all(len(data.encode()) <= 64 for data in buttons)
 
 
@@ -157,21 +159,24 @@ def test_sort_order(db):
     assert "Некоректна" in press(f"ac:sos:{entry_id}:random").message.last[0]
 
 
-def test_reset_to_market_filter_needs_confirmation(db):
+def test_back_to_common_criteria_needs_confirmation(db):
     add(db)
     (entry_id,) = entries_ids(db)
-    press(f"ac:ct:{entry_id}:on")
-    with db.factory() as session:
-        session.get(AppSettings, 1).market_filters = {"min_reviews": 20}
-        session.commit()
-
-    ask = press(f"ac:cm:{entry_id}")
+    press(f"ac:ct:{entry_id}:on")  # own criteria now
+    press(f"ac:sos:{entry_id}:cheapest")
     assert filters_of(db, entry_id)["online_only"] is True
-    assert callback_data(ask.message.last[1]["reply_markup"]) == [f"ac:cm!:{entry_id}", f"ac:cr:{entry_id}"]
 
-    press(f"ac:cm!:{entry_id}")
-    assert filters_of(db, entry_id)["online_only"] is False
-    assert filters_of(db, entry_id)["min_reviews"] == 20
+    _, kwargs = press(f"ac:cr:{entry_id}").message.last
+    assert f"ac:cm:{entry_id}" in callback_data(kwargs["reply_markup"])
+    ask = press(f"ac:cm:{entry_id}")
+    assert callback_data(ask.message.last[1]["reply_markup"]) == [f"ac:cm!:{entry_id}", f"ac:cr:{entry_id}"]
+    assert filters_of(db, entry_id)["online_only"] is True  # nothing changed yet
+
+    text, _ = press(f"ac:cm!:{entry_id}").message.last
+    with db.factory() as session:
+        entry = session.get(AutoCopyCategory, entry_id)
+        assert (entry.filters, entry.sort_by) == (None, None)
+    assert "загальні" in text
 
 
 def test_restart_button_and_confirmation(db):
@@ -217,3 +222,62 @@ def test_stale_criteria_input_is_reset(db):
     run(handlers.criteria_value_handler(message, state))
     assert "застаріла" in message.answers[-1][0]
     assert run(state.get_state()) is None
+
+
+# --- common criteria (for all categories) ----------------------------------------------------
+
+def common_of(db):
+    with db.factory() as session:
+        app = session.get(AppSettings, 1)
+        return dict(app.auto_copy_filters or {}), app.auto_copy_sort
+
+
+def test_common_criteria_screen_edits_shared_settings(db):
+    add(db)  # follows the common criteria
+    (entry_id,) = entries_ids(db)
+
+    text, kwargs = press("ac:cr:0").message.last
+    assert "Загальні критерії" in text and "категорій без власних критеріїв: 1" in text
+    buttons = callback_data(kwargs["reply_markup"])
+    assert "ac:cn:0:rmin" in buttons and "ac:cm:0" in buttons and "ac:menu" in buttons
+    assert not any(data.startswith("ac:pv:") for data in buttons)
+
+    state = make_state()
+    press("ac:cn:0:vmin", state)
+    run(handlers.criteria_value_handler(FakeMessage("25"), state))
+    press("ac:ct:0:on")
+    press("ac:sos:0:reviews")
+    filters, sort = common_of(db)
+    assert filters["min_reviews"] == 25 and filters["online_only"] is True and sort == "reviews"
+    assert filters_of(db, entry_id) == {}  # the category still has no own criteria
+
+    card, _ = press(f"ac:c:{entry_id}").message.last
+    assert "відгуків від 25" in card and "(загальні)" in card
+
+
+def test_common_criteria_from_market_filter_needs_confirmation(db):
+    press("ac:ct:0:on")
+    with db.factory() as session:
+        session.get(AppSettings, 1).market_filters = {"min_rating": 3}
+        session.commit()
+
+    ask = press("ac:cm:0")
+    assert callback_data(ask.message.last[1]["reply_markup"]) == ["ac:cm!:0", "ac:cr:0"]
+    assert common_of(db)[0]["online_only"] is True
+
+    press("ac:cm!:0")
+    filters, _ = common_of(db)
+    assert filters["min_rating"] == 3 and filters["online_only"] is False
+
+
+def test_editing_a_following_category_gives_it_own_criteria(db):
+    add(db)
+    (entry_id,) = entries_ids(db)
+    press("ac:ct:0:on")  # common: online only
+
+    text, _ = press(f"ac:cr:{entry_id}").message.last
+    assert "Діють загальні критерії" in text
+    press(f"ac:ct:{entry_id}:rent")
+    own = filters_of(db, entry_id)
+    # A copy of the common criteria plus the change.
+    assert own["online_only"] is True and own["skip_rentals"] is True

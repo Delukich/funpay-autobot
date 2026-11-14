@@ -23,6 +23,10 @@ class AppSettings(Base):
     )
     # Default filter of the market page (see OfferFilter).
     market_filters: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Auto-copy criteria shared by every category without its own (OfferFilter JSON);
+    # None = the market page filter. Order of choice: strongest | cheapest | reviews.
+    auto_copy_filters: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    auto_copy_sort: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # Background copying of competitor offers into the chosen categories.
     auto_copy_enabled: Mapped[bool] = mapped_column(default=False, server_default="false")
     # FunPay account currency as last seen on FunPay (prices of offers use it).

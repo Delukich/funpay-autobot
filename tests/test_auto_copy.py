@@ -284,8 +284,8 @@ def test_api_criteria_default_from_market_and_editable(client, catalog):
     client.put("/api/settings/market-filters", json={"min_rating": 4, "min_reviews": 50})
     row = client.post("/api/auto-copy/categories",
                       json={"category_id": catalog["active"]}).json()["categories"][0]
-    # A copy of the market filter is stored explicitly for the category.
-    assert row["filters"]["min_rating"] == 4 and row["filters_from_market"] is False
+    # A new category follows the common criteria (the market filter until they are set).
+    assert row["filters"]["min_rating"] == 4 and row["own_filters"] is False and row["own_sort"] is False
     assert row["criteria"] == "рейтинг від 4★ · відгуків від 50 · порядок: найсильніші продавці"
 
     row = client.patch(f"/api/auto-copy/categories/{row['id']}", json={
@@ -293,7 +293,7 @@ def test_api_criteria_default_from_market_and_editable(client, catalog):
                     "seller_blocklist": "BadShop, 123"},
         "sort_by": "cheapest",
     }).json()["categories"][0]
-    assert row["sort_by"] == "cheapest"
+    assert row["sort_by"] == "cheapest" and row["own_filters"] and row["own_sort"]
     assert row["criteria"] == (
         "ціна 1.5–10 · лише онлайн · без оренди · чорний список: 2 · порядок: найдешевші"
     )

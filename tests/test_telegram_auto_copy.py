@@ -109,7 +109,7 @@ def test_menu_shows_status_counts_and_buttons(db):
     assert "вимкнено" in text
     assert "Категорій у черзі: 2" in text
     assert "Увімкнених категорій: 1" in text
-    assert callback_data(kwargs["reply_markup"]) == ["ac:on", "ac:list", "ac:pm", "ac:pc", "ac:menu", "ac:home"]
+    assert callback_data(kwargs["reply_markup"]) == ["ac:on", "ac:list", "ac:cr:0", "ac:pm", "ac:pc", "ac:menu", "ac:home"]
     assert run(state.get_state()) is None  # the menu button resets any pending input
 
 
@@ -178,7 +178,7 @@ def test_categories_list_in_queue_order_with_status_and_target(db):
     assert text.index("Аккаунты") < text.index("Предмети")
     assert "скопійовано 0 з 5" in text
     assert "до ліміту FunPay" in text
-    assert "вимкнена" in text and "активна" in text
+    assert "вимкнена" in text and "готова (автокопіювання вимкнене)" in text
     assert callback_data(kwargs["reply_markup"]) == [f"ac:c:{first}", f"ac:c:{second}", "ac:add", "ac:menu"]
 
 
@@ -449,3 +449,15 @@ def test_access_middleware_blocks_other_users(monkeypatch):
     assert called == []
     run(middleware(handler, FakeCallback("ac:off", user_id=42), {}))
     assert len(called) == 1
+
+
+def test_active_category_is_shown_as_waiting_while_auto_copy_is_off(db):
+    add(db)
+    text, _ = press("ac:list").message.last
+    assert "готова (автокопіювання вимкнене)" in text and "🟢 активна" not in text
+
+    with db.factory() as session:
+        session.get(AppSettings, 1).auto_copy_enabled = True
+        session.commit()
+    text, _ = press("ac:list").message.last
+    assert "🟢 активна" in text

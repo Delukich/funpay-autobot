@@ -194,9 +194,11 @@ textarea {
     resize: vertical;
 }
 
-input[type="checkbox"] {
+input[type="checkbox"],
+input[type="radio"] {
     width: auto;
     min-height: 0;
+    padding: 0;
     accent-color: var(--primary);
 }
 
@@ -243,7 +245,8 @@ fieldset {
     border-radius: var(--radius);
 }
 
-fieldset[hidden] {
+fieldset[hidden],
+.field[hidden] {
     display: none;
 }
 
@@ -976,6 +979,17 @@ button:disabled {
 }
 .pacing-box[open] summary {
   margin-bottom: 0.5rem;
+}
+/* Common auto-copy criteria: summary, then the form, then the save button. */
+.common-summary {
+  margin: 0.75rem 0 1rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--input-bg);
+}
+.common-actions {
+  margin-top: 1rem;
 }
 
 /* Overview: «Знайти оригінал». */

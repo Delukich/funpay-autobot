@@ -26,11 +26,12 @@ class AutoCopyCategory(Base):
     enabled: Mapped[bool] = mapped_column(default=True)
     # How many live bot copies to keep in the category; None = until FunPay's limit.
     target_count: Mapped[int | None] = mapped_column(nullable=True)
-    # Which competitor offers may be copied (OfferFilter fields as JSON);
-    # None = the default filter saved on the market page.
-    filters: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    # Order in which suitable offers are copied: strongest | cheapest | reviews.
-    sort_by: Mapped[str] = mapped_column(String(20), default="strongest", server_default="strongest")
+    # Own criteria of the category (OfferFilter fields as JSON);
+    # None = the common auto-copy criteria (AppSettings.auto_copy_filters).
+    filters: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # Own order in which suitable offers are copied: strongest | cheapest | reviews;
+    # None = the common order (AppSettings.auto_copy_sort).
+    sort_by: Mapped[str | None] = mapped_column(String(20), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default=AUTO_COPY_ACTIVE)
     # Competitor offers that cannot be copied (bad params, form mismatch...).
     skipped_offer_ids: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)

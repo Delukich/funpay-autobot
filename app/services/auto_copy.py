@@ -154,21 +154,42 @@ SORT_LABELS = {
 }
 
 
-def entry_filter_data(entry: AutoCopyCategory, app: AppSettings | None) -> dict:
-    """The category's own criteria, or the market page default when unset."""
-    if entry.filters is not None:
-        return dict(entry.filters)
+def common_filter_data(app: AppSettings | None) -> dict:
+    """Criteria shared by every category without its own (else the market page filter)."""
+    if app is not None and getattr(app, "auto_copy_filters", None) is not None:
+        return dict(app.auto_copy_filters)
     return dict((app.market_filters if app else None) or {})
 
 
-def entry_filter(entry: AutoCopyCategory, app: AppSettings | None) -> OfferFilter:
+def common_sort(app: AppSettings | None) -> str:
+    value = getattr(app, "auto_copy_sort", None) if app else None
+    return value if value in COPY_SORTS else "strongest"
+
+
+def _to_filter(data: dict) -> OfferFilter:
     from app.api.market import OfferFilterRead  # API schema parses saved JSON
 
-    return OfferFilterRead(**entry_filter_data(entry, app)).to_filter()
+    return OfferFilterRead(**data).to_filter()
 
 
-def entry_sort(entry: AutoCopyCategory) -> str:
-    return entry.sort_by if entry.sort_by in COPY_SORTS else "strongest"
+def common_filter(app: AppSettings | None) -> OfferFilter:
+    return _to_filter(common_filter_data(app))
+
+
+def entry_filter_data(entry: AutoCopyCategory, app: AppSettings | None) -> dict:
+    """The category's own criteria, or the common ones when it has none."""
+    if entry.filters is not None:
+        return dict(entry.filters)
+    return common_filter_data(app)
+
+
+def entry_filter(entry: AutoCopyCategory, app: AppSettings | None) -> OfferFilter:
+    return _to_filter(entry_filter_data(entry, app))
+
+
+def entry_sort(entry: AutoCopyCategory, app: AppSettings | None = None) -> str:
+    """The category's own order of choice, or the common one."""
+    return entry.sort_by if entry.sort_by in COPY_SORTS else common_sort(app)
 
 
 def _num(value) -> str:
@@ -246,7 +267,7 @@ def candidate_pool(db: Session, client: FunPayClient, entry: AutoCopyCategory, a
     """
     with funpay_errors():
         candidates = copy_candidates(
-            db, client, entry.category_id, entry_filter(entry, app), sort=entry_sort(entry)
+            db, client, entry.category_id, entry_filter(entry, app), sort=entry_sort(entry, app)
         )
     excluded = _already_copied(db, entry.category_id) | set(entry.skipped_offer_ids or [])
     own = _own_seller_id(client)

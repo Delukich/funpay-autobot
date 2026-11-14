@@ -83,6 +83,21 @@
     </form>
     <p id="multiplier-message" class="message" role="status"></p>
   </details>
+
+  <details id="common-box" class="pacing-box">
+    <summary>Загальні критерії (для всіх категорій)</summary>
+    <p class="field-hint">
+      Які лоти конкурентів копіювати і в якому порядку — для <strong>усіх</strong> категорій, у яких
+      не задано власних критеріїв. Зміна тут одразу діє на всі ці категорії. Категорії з власними
+      критеріями не змінюються.
+    </p>
+    <p id="common-summary" class="queue-criteria common-summary"></p>
+    <div id="common-criteria"></div>
+    <div class="actions common-actions">
+      <button id="common-save" type="button" class="btn-primary">Зберегти загальні критерії</button>
+    </div>
+    <p id="common-message" class="message" role="status"></p>
+  </details>
 </section>
 
 <section class="panel">
@@ -102,7 +117,7 @@
       <button type="submit" class="btn-primary">Додати в чергу</button>
     </div>
   </form>
-  <p class="field-hint">Критерії заповнені з фільтра сторінки «Ринок» — зміни їх під цю категорію.</p>
+  <p class="field-hint">Типово категорія бере загальні критерії. Обери «Власні критерії», щоб задати окремі для неї.</p>
   <p id="add-message" class="message" role="status"></p>
 </section>
 
@@ -164,10 +179,21 @@
 
   // --- criteria form (used for adding and editing) -----------------------
   let formCounter = 0;
-  function criteriaForm({ filters = {}, sortBy = "strongest", target = null }) {
+  // withTarget: show «Скільки копій»; useCommon: true/false shows the «загальні / власні»
+  // switch for a category (null = no switch, e.g. the common criteria themselves).
+  function criteriaForm({ filters = {}, sortBy = "strongest", target = null, withTarget = true, useCommon = null }) {
     const id = `cf${++formCounter}`;
     const controls = {};
     const root = el("div", { className: "criteria-form" });
+    let common = useCommon === true;
+    const modeBox = el("div", { className: "actions filter-checks" });
+    if (useCommon !== null) {
+      for (const [value, label] of [[true, "Загальні критерії"], [false, "Власні критерії"]]) {
+        const radio = el("input", { type: "radio", name: `${id}-mode`, checked: value === common });
+        radio.addEventListener("change", () => { common = value; syncMode(); });
+        modeBox.append(el("label", { className: "check" }, radio, ` ${label}`));
+      }
+    }
 
     const top = el("div", { className: "form-grid" });
     const targetInput = el("input", {
@@ -182,12 +208,14 @@
     }
     const sortHint = el("p", { className: "field-hint", textContent: SORT_HINTS[sortBy] || "" });
     sortSelect.addEventListener("change", () => { sortHint.textContent = SORT_HINTS[sortSelect.value] || ""; });
-    top.append(
-      el("div", { className: "field" },
-        el("label", { htmlFor: targetInput.id, textContent: "Скільки копій опублікувати" }), targetInput),
-      el("div", { className: "field" },
-        el("label", { htmlFor: sortSelect.id, textContent: "Порядок вибору лотів" }), sortSelect, sortHint),
-    );
+    const sortField = el("div", { className: "field" },
+      el("label", { htmlFor: sortSelect.id, textContent: "Порядок вибору лотів" }), sortSelect, sortHint);
+    // Native append() would print a null child as the text "null".
+    if (withTarget) {
+      top.append(el("div", { className: "field" },
+        el("label", { htmlFor: targetInput.id, textContent: "Скільки копій опублікувати" }), targetInput));
+    }
+    top.append(sortField);
 
     const fieldset = el("fieldset", {}, el("legend", { textContent: "Які лоти конкурентів копіювати" }));
     const grid = el("div", { className: "form-grid filter-grid" });
@@ -214,7 +242,16 @@
     controls.seller_blocklist = blocklist;
     fieldset.append(grid, checks, el("div", { className: "field" },
       el("label", { htmlFor: blocklist.id, textContent: "Чорний список продавців" }), blocklist));
-    root.append(top, fieldset);
+    const commonNote = el("p", { className: "field-hint",
+      textContent: `Діють загальні критерії: ${state?.common?.criteria || "—"}` });
+    function syncMode() {
+      fieldset.hidden = common;
+      sortField.hidden = common;
+      commonNote.hidden = !common;
+    }
+    if (useCommon !== null) root.append(modeBox);
+    root.append(top, commonNote, fieldset);
+    syncMode();
 
     function read() {
       const result = {};
@@ -226,11 +263,9 @@
         }
       }
       const rawTarget = targetInput.value.trim();
-      return {
-        filters: result,
-        sort_by: sortSelect.value,
-        target_count: rawTarget === "" ? null : Number(rawTarget),
-      };
+      const values = common ? { use_common: true } : { filters: result, sort_by: sortSelect.value };
+      if (withTarget) values.target_count = rawTarget === "" ? null : Number(rawTarget);
+      return values;
     }
     return { element: root, read };
   }
@@ -432,7 +467,10 @@
 
   // --- queue -----------------------------------------------------------------
   function renderCard(entry, index) {
-    const [label, badgeClass] = STATUSES[entry.status] || [entry.status, "badge"];
+    // An active category only waits while auto-copy itself is switched off.
+    const [label, badgeClass] = entry.status === "active" && !state.enabled
+      ? ["Готова · автокопіювання вимкнене", "badge"]
+      : STATUSES[entry.status] || [entry.status, "badge"];
     const card = el("article", { className: `queue-card${entry.enabled ? "" : " is-disabled"}` });
 
     const progressText = entry.target_count
@@ -450,7 +488,7 @@
       el("span", { textContent: progressText }), entry.target_count ? progress : null));
     card.append(el("p", { className: "queue-criteria" },
       el("strong", { textContent: "Критерії: " }), entry.criteria,
-      entry.filters_from_market ? el("span", { className: "muted", textContent: " (з фільтра «Ринку»)" }) : null));
+      el("span", { className: "muted", textContent: entry.own_filters ? " (власні)" : " (загальні)" })));
 
     const details = [];
     if (entry.status === "done") details.push("Щоб скопіювати ще, збільш ціль у «Критерії і ціль».");
@@ -503,7 +541,8 @@
     ));
 
     if (openEditors.has(entry.id)) {
-      const form = criteriaForm({ filters: entry.filters, sortBy: entry.sort_by, target: entry.target_count });
+      const form = criteriaForm({ filters: entry.filters, sortBy: entry.sort_by, target: entry.target_count,
+        useCommon: !entry.own_filters && !entry.own_sort });
       const save = button("Зберегти критерії", async () => {
         const values = form.read();
         if (await patch(entry.id, values)) {
@@ -531,6 +570,7 @@
 
   function render() {
     renderState();
+    renderCommon();
     renderQueue();
   }
 
@@ -546,7 +586,8 @@
   // --- add form ----------------------------------------------------------------
   let addForm = null;
   function resetAddForm() {
-    addForm = criteriaForm({ filters: marketDefaults });
+    addForm = criteriaForm({ filters: state?.common?.filters || marketDefaults,
+      sortBy: state?.common?.sort_by || "strongest", useCommon: true });
     document.getElementById("add-criteria").replaceChildren(addForm.element);
   }
 
@@ -559,12 +600,41 @@
     }
     try {
       state = await requestJson("/api/auto-copy/categories", {
-        method: "POST", body: { category_id: picker.value, ...addForm.read() },
+        // Without filters / sort_by the new category follows the common criteria.
+        method: "POST", body: (({ use_common, ...values }) => ({ category_id: picker.value, ...values }))(addForm.read()),
       });
       render();
       picker.clear();
       resetAddForm();
       setMessage(message, "Категорію додано в чергу.", "success");
+    } catch (error) {
+      setMessage(message, error.message, "error");
+    }
+  });
+
+  // --- common criteria ---------------------------------------------------------
+  let commonForm = null;
+  function renderCommon() {
+    const common = state.common;
+    document.getElementById("common-summary").replaceChildren(
+      el("strong", { textContent: "Зараз: " }), common.criteria,
+      el("span", { className: "muted", textContent: ` · діють для категорій: ${common.following}` }));
+  }
+  function fillCommonForm() {
+    commonForm = criteriaForm({ filters: state.common.filters, sortBy: state.common.sort_by, withTarget: false });
+    document.getElementById("common-criteria").replaceChildren(commonForm.element);
+  }
+  document.getElementById("common-box").addEventListener("toggle", (event) => {
+    if (event.target.open && state) fillCommonForm();
+  });
+  document.getElementById("common-save").addEventListener("click", async () => {
+    const message = document.getElementById("common-message");
+    try {
+      state = await requestJson("/api/auto-copy/common", { method: "PUT", body: commonForm.read() });
+      previews.clear();
+      render();
+      fillCommonForm();
+      setMessage(message, `Збережено. Діє для категорій: ${state.common.following}.`, "success");
     } catch (error) {
       setMessage(message, error.message, "error");
     }
@@ -594,7 +664,8 @@
   // Refresh only while the tab is visible and nothing is being edited.
   setInterval(() => {
     if (document.visibilityState === "visible" && openEditors.size === 0
-        && !document.getElementById("pacing-box").open) load();
+        && !document.getElementById("pacing-box").open
+        && !document.getElementById("common-box").open) load();
   }, 15000);
 </script>
 {% endblock %}

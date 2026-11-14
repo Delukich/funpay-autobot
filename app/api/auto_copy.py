@@ -28,6 +28,9 @@ from app.services.app_settings import (
 from app.services.auto_copy import (
     SORT_LABELS,
     already_copied,
+    common_filter,
+    common_filter_data,
+    common_sort,
     copied_count,
     criteria_summary,
     entry_filter,
@@ -51,10 +54,12 @@ class AutoCopyCategoryRead(BaseModel):
     position: int
     enabled: bool
     target_count: int | None
+    # Criteria and order in effect (own, or the common ones).
     filters: OfferFilterRead
-    # True while the category still follows the market page's default filter.
-    filters_from_market: bool
     sort_by: SortBy
+    # False while the category follows the common criteria / order.
+    own_filters: bool
+    own_sort: bool
     criteria: str
     copied_count: int
     status: str
@@ -80,8 +85,23 @@ class PacingUpdate(BaseModel):
     daily_limit: int = Field(ge=0, le=10000, description="0 = no limit")
 
 
+class CommonCriteriaRead(BaseModel):
+    """Criteria and order of every category that has no own ones."""
+    filters: OfferFilterRead
+    sort_by: SortBy
+    criteria: str
+    # Categories without own criteria (they follow the common ones).
+    following: int
+
+
+class CommonCriteriaUpdate(BaseModel):
+    filters: OfferFilterRead | None = None
+    sort_by: SortBy | None = None
+
+
 class AutoCopyRead(BaseModel):
     enabled: bool
+    common: CommonCriteriaRead
     # Copies cost the competitor's buyer price times this.
     price_multiplier: Decimal
     currency: str | None
@@ -126,9 +146,9 @@ class EnabledUpdate(BaseModel):
 class CategoryCreate(BaseModel):
     category_id: int = Field(gt=0)
     target_count: int | None = Field(default=None, ge=1, le=10000)
-    # Omitted = start from the market page's saved filter.
+    # Omitted = follow the common criteria / order (changes to them apply too).
     filters: OfferFilterRead | None = None
-    sort_by: SortBy = "strongest"
+    sort_by: SortBy | None = None
 
 
 class CategoryUpdate(BaseModel):
@@ -140,6 +160,8 @@ class CategoryUpdate(BaseModel):
     sort_by: SortBy | None = None
     # Resume a finished/paused category and forget skipped competitor offers.
     restart: bool = False
+    # Drop the category's own criteria and order: follow the common ones.
+    use_common: bool = False
 
 
 def _serialize(db: Session, entry: AutoCopyCategory) -> AutoCopyCategoryRead:
@@ -151,9 +173,11 @@ def _serialize(db: Session, entry: AutoCopyCategory) -> AutoCopyCategoryRead:
         enabled=entry.enabled,
         target_count=entry.target_count,
         filters=OfferFilterRead(**entry_filter_data(entry, app_settings)),
-        filters_from_market=entry.filters is None,
-        sort_by=entry_sort(entry),
-        criteria=criteria_summary(entry_filter(entry, app_settings), entry_sort(entry), funpay_currency(db)),
+        sort_by=entry_sort(entry, app_settings),
+        own_filters=entry.filters is not None,
+        own_sort=entry.sort_by is not None,
+        criteria=criteria_summary(entry_filter(entry, app_settings), entry_sort(entry, app_settings),
+                                  funpay_currency(db)),
         copied_count=copied_count(db, entry.category_id),
         status=entry.status,
         skipped_count=len(entry.skipped_offer_ids or []),
@@ -161,6 +185,26 @@ def _serialize(db: Session, entry: AutoCopyCategory) -> AutoCopyCategoryRead:
         last_run_at=entry.last_run_at,
         next_try_at=entry.next_try_at,
     )
+
+
+def _common(db: Session) -> CommonCriteriaRead:
+    app_settings = get_or_create_settings(db)
+    # JSON "null" and SQL NULL both mean "no own criteria".
+    following = sum(1 for filters in db.scalars(select(AutoCopyCategory.filters)) if filters is None)
+    return CommonCriteriaRead(
+        filters=OfferFilterRead(**common_filter_data(app_settings)),
+        sort_by=common_sort(app_settings),
+        criteria=criteria_summary(common_filter(app_settings), common_sort(app_settings), funpay_currency(db)),
+        following=following,
+    )
+
+
+def _reopen_exhausted(entries) -> None:
+    """New criteria may find offers again in a category that ran out of them."""
+    for entry in entries:
+        if entry.status == "exhausted":
+            entry.status = AUTO_COPY_ACTIVE
+            entry.last_error = None
 
 
 def _entries(db: Session) -> list[AutoCopyCategory]:
@@ -182,6 +226,7 @@ def get_auto_copy(db: Session = Depends(get_db)):
     current = publish_pacing.limits(db)
     return AutoCopyRead(
         enabled=app_settings.auto_copy_enabled,
+        common=_common(db),
         price_multiplier=price_multiplier(db),
         currency=funpay_currency(db),
         funpay_configured=bool(settings.FUNPAY_GOLDEN_KEY),
@@ -202,6 +247,20 @@ def get_auto_copy(db: Session = Depends(get_db)):
 def set_enabled(data: EnabledUpdate, db: Session = Depends(get_db)):
     app_settings = get_or_create_settings(db)
     app_settings.auto_copy_enabled = data.enabled
+    db.commit()
+    return get_auto_copy(db)
+
+
+@router.put("/common", response_model=AutoCopyRead)
+def set_common_criteria(data: CommonCriteriaUpdate, db: Session = Depends(get_db)):
+    """Criteria / order of every category that has no own ones (applies to them at once)."""
+    app_settings = get_or_create_settings(db)
+    if data.filters is not None:
+        data.filters.to_filter().validate()
+        app_settings.auto_copy_filters = data.filters.model_dump(mode="json")
+    if data.sort_by is not None:
+        app_settings.auto_copy_sort = data.sort_by
+    _reopen_exhausted(entry for entry in _entries(db) if entry.filters is None or entry.sort_by is None)
     db.commit()
     return get_auto_copy(db)
 
@@ -253,14 +312,12 @@ def add_category(data: CategoryCreate, db: Session = Depends(get_db)):
     if db.scalar(select(AutoCopyCategory.id).where(AutoCopyCategory.category_id == data.category_id)):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ця категорія вже в списку.")
     position = (db.scalar(select(func.max(AutoCopyCategory.position))) or 0) + 1
-    filters = data.filters
-    if filters is None:
-        # Make the criteria explicit: a copy of the market page default.
-        filters = OfferFilterRead(**(get_or_create_settings(db).market_filters or {}))
-    filters.to_filter().validate()
+    if data.filters is not None:
+        data.filters.to_filter().validate()
     db.add(AutoCopyCategory(
         category_id=data.category_id, target_count=data.target_count, position=position,
-        filters=filters.model_dump(mode="json"), sort_by=data.sort_by,
+        filters=data.filters.model_dump(mode="json") if data.filters is not None else None,
+        sort_by=data.sort_by,
     ))
     db.commit()
     return get_auto_copy(db)
@@ -282,10 +339,11 @@ def update_category(entry_id: int, data: CategoryUpdate, db: Session = Depends(g
             entry.filters = data.filters.model_dump(mode="json")
         if data.sort_by is not None:
             entry.sort_by = data.sort_by
-        if entry.status == "exhausted":
-            # New criteria may find offers again.
-            entry.status = AUTO_COPY_ACTIVE
-            entry.last_error = None
+        _reopen_exhausted([entry])
+    if data.use_common:
+        entry.filters = None
+        entry.sort_by = None
+        _reopen_exhausted([entry])
     if data.restart:
         entry.status = AUTO_COPY_ACTIVE
         entry.skipped_offer_ids = None
@@ -321,7 +379,7 @@ def preview_category(
     entry = _get_entry(db, entry_id)
     app_settings = get_or_create_settings(db)
     filters = entry_filter(entry, app_settings)
-    sort = entry_sort(entry)
+    sort = entry_sort(entry, app_settings)
     with funpay_client() as client, funpay_errors():
         overview = candidate_overview(db, client, entry.category_id, filters, sort)
         own = own_seller_id(client)

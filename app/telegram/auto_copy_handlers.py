@@ -6,6 +6,7 @@ the web panel. Callback data: "ac:<action>[:<args>]" (see keyboards.py).
 
 import logging
 import re
+from types import SimpleNamespace
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from html import escape
@@ -98,9 +99,12 @@ def category_name(entry) -> str:
     return f"{entry.category.game.name} → {entry.category.name}"
 
 
-def status_label(entry) -> str:
+def status_label(entry, running: bool = True) -> str:
+    """`running` = auto-copy is switched on; an active category only waits otherwise."""
     if not entry.enabled:
         return "⏸ вимкнена"
+    if entry.status == AUTO_COPY_ACTIVE and not running:
+        return "⏳ готова (автокопіювання вимкнене)"
     return STATUS_LABELS.get(entry.status, entry.status)
 
 
@@ -127,6 +131,7 @@ def menu_text(overview, note: str | None = None) -> str:
         f"Увімкнених категорій: {enabled_count}",
         f"Опубліковано за 24 год: {pacing.published_last_24h}{limit}",
         "Ціна копії: " + ("як у конкурента" if multiplier == 1 else f"×{multiplier:g}"),
+        f"Загальні критерії: {escape(overview.common.criteria)}",
     ]
     if not overview.funpay_configured:
         lines += ["", "⚠️ Ключ FunPay не налаштовано: копіювання не працюватиме."]
@@ -146,7 +151,7 @@ def categories_text(overview, note: str | None = None) -> str:
         lines += [
             "",
             f"{index}. <b>{escape(category_name(entry))}</b>",
-            f"    {status_label(entry)} · {target_label(entry)}",
+            f"    {status_label(entry, overview.enabled)} · {target_label(entry)}",
         ]
     return "\n".join(lines)
 
@@ -158,9 +163,10 @@ def category_text(overview, entry, note: str | None = None) -> str:
         f"<b>{escape(category_name(entry))}</b>",
         "",
         f"Позиція в черзі: {position} з {len(overview.categories)}",
-        f"Статус: {status_label(entry)}",
+        f"Статус: {status_label(entry, overview.enabled)}",
         f"Копії: {target_label(entry)}",
-        f"Критерії: {escape(entry.criteria)}",
+        f"Критерії: {escape(entry.criteria)} "
+        + ("(власні)" if entry.own_filters else "(загальні)"),
         f"Пропущено непридатних лотів: {entry.skipped_count}",
         f"Останній запуск: {_when(entry.last_run_at)}",
     ]
@@ -335,7 +341,7 @@ def _add_confirm_text(data: dict) -> str:
         "<b>Додати категорію в чергу?</b>\n\n"
         f"Категорія: {escape(data.get('label', '—'))}\n"
         f"Кількість копій: {target_text}\n"
-        "Критерії відбору: типовий фільтр сторінки «Ринок». Їх можна змінити одразу "
+        "Критерії відбору: загальні для всіх категорій. Власні можна задати одразу "
         "(«Додати й налаштувати критерії») або пізніше в картці категорії."
     )
 
@@ -587,15 +593,43 @@ def _entry_or_error(overview, entry_id: int):
     return entry
 
 
+def _criteria_target(overview, entry_id: int):
+    """A queued category, or (id 0) the common criteria of all categories."""
+    if entry_id != service.COMMON:
+        return _entry_or_error(overview, entry_id)
+    common = overview.common
+    return SimpleNamespace(id=service.COMMON, filters=common.filters, sort_by=common.sort_by,
+                           criteria=common.criteria, following=common.following,
+                           own_filters=True, own_sort=True)
+
+
+def _target_name(target) -> str:
+    return "загальні критерії" if target.id == service.COMMON else category_name(target)
+
+
 def criteria_text(entry, currency: str | None, note: str | None = None) -> str:
     lines = [note, ""] if note else []
-    lines += [
-        f"<b>🎛 Критерії: {escape(category_name(entry))}</b>",
-        "",
-        f"Зараз: {escape(entry.criteria)}",
-    ]
-    if entry.filters_from_market:
-        lines.append("(взято з типового фільтра «Ринку»)")
+    if entry.id == service.COMMON:
+        lines += [
+            "<b>🎛 Загальні критерії (для всіх категорій)</b>",
+            "",
+            f"Зараз: {escape(entry.criteria)}",
+            f"Діють для категорій без власних критеріїв: {entry.following}. "
+            "Зміна тут одразу діє на всі ці категорії.",
+        ]
+    else:
+        lines += [
+            f"<b>🎛 Критерії: {escape(category_name(entry))}</b>",
+            "",
+            f"Зараз: {escape(entry.criteria)}",
+        ]
+        if not entry.own_filters:
+            lines.append("🌐 Діють загальні критерії. Якщо змінити щось тут, категорія отримає "
+                         "власні (загальні + ваша зміна) і більше не залежатиме від загальних.")
+        else:
+            lines.append("✏️ У категорії власні критерії.")
+        if not entry.own_sort:
+            lines.append("Порядок вибору — загальний.")
     if currency:
         lines.append(f"Ціни — у валюті акаунта ({escape(currency)}), як їх бачить покупець.")
     lines += [
@@ -608,7 +642,7 @@ def criteria_text(entry, currency: str | None, note: str | None = None) -> str:
 
 async def _show_criteria(callback, entry_id: int, note: str | None = None, overview=None) -> None:
     overview = overview or await service.get_overview()
-    entry = _entry_or_error(overview, entry_id)
+    entry = _criteria_target(overview, entry_id)
     await _show(callback, criteria_text(entry, overview.currency, note), auto_copy_criteria_keyboard(entry))
 
 
@@ -621,14 +655,14 @@ async def _ask_number(callback, state, entry_id, code):
     entry_id = int(entry_id)
     if code not in CRITERIA_NUMBER_FIELDS:
         raise ValueError(code)
-    entry = _entry_or_error(await service.get_overview(), entry_id)
+    entry = _criteria_target(await service.get_overview(), entry_id)
     field, label = CRITERIA_NUMBER_FIELDS[code]
     await state.set_state(AutoCopyStates.waiting_for_criteria_value)
     await state.set_data({"entry_id": entry_id, "code": code})
     current = criteria_value_text(code, getattr(entry.filters, field))
     await _show(
         callback,
-        f"<b>{label}</b> — {escape(category_name(entry))}\n\nЗараз: {escape(current)}\n\n"
+        f"<b>{label}</b> — {escape(_target_name(entry))}\n\nЗараз: {escape(current)}\n\n"
         f"{NUMBER_HINTS[code[0]]}\nАбо натисніть «Без обмеження».",
         auto_copy_criteria_value_keyboard(entry_id, code),
     )
@@ -656,7 +690,7 @@ async def criteria_value_handler(message: Message, state: FSMContext):
                              reply_markup=auto_copy_criteria_value_keyboard(entry_id, code))
         return
     await state.clear()
-    entry = _entry_or_error(overview, entry_id)
+    entry = _criteria_target(overview, entry_id)
     await message.answer(
         criteria_text(entry, overview.currency, f"✅ {label}: {criteria_value_text(code, value)}"),
         reply_markup=auto_copy_criteria_keyboard(entry), parse_mode="HTML",
@@ -678,7 +712,7 @@ async def _toggle_flag(callback, state, entry_id, code):
     if code not in CRITERIA_FLAGS:
         raise ValueError(code)
     field, label = CRITERIA_FLAGS[code]
-    entry = _entry_or_error(await service.get_overview(), entry_id)
+    entry = _criteria_target(await service.get_overview(), entry_id)
     value = not getattr(entry.filters, field)
     overview = await service.update_filters(entry_id, {field: value})
     await _show_criteria(callback, entry_id, f"{'✅' if value else '⬜'} {label}: {'так' if value else 'ні'}",
@@ -691,14 +725,14 @@ def _blocklist_items(text: str | None) -> list[str]:
 
 async def _ask_blocklist(callback, state, entry_id):
     entry_id = int(entry_id)
-    entry = _entry_or_error(await service.get_overview(), entry_id)
+    entry = _criteria_target(await service.get_overview(), entry_id)
     items = _blocklist_items(entry.filters.seller_blocklist)
     await state.set_state(AutoCopyStates.waiting_for_blocklist)
     await state.set_data({"entry_id": entry_id})
     shown = ", ".join(items[:30]) + (f" … і ще {len(items) - 30}" if len(items) > 30 else "")
     await _show(
         callback,
-        f"<b>🚫 Чорний список</b> — {escape(category_name(entry))}\n\n"
+        f"<b>🚫 Чорний список</b> — {escape(_target_name(entry))}\n\n"
         f"Зараз: {escape(shown) if items else 'порожній'}\n\n"
         "Надішліть ніки, ID або посилання на профілі продавців через кому чи з нового рядка — "
         "їх буде <b>додано</b> до списку. Лоти цих продавців не копіюватимуться.",
@@ -715,7 +749,7 @@ async def blocklist_handler(message: Message, state: FSMContext):
         return
     try:
         overview = await service.get_overview()
-        entry = _entry_or_error(overview, entry_id)
+        entry = _criteria_target(overview, entry_id)
         current = _blocklist_items(entry.filters.seller_blocklist)
         known = {item.casefold() for item in current}
         merged = current + [item for item in dict.fromkeys(added) if item.casefold() not in known]
@@ -724,7 +758,7 @@ async def blocklist_handler(message: Message, state: FSMContext):
         await message.answer(f"⚠️ {exc.message}")
         return
     await state.clear()
-    entry = _entry_or_error(overview, entry_id)
+    entry = _criteria_target(overview, entry_id)
     await message.answer(
         criteria_text(entry, overview.currency, f"🚫 Чорний список: {len(merged)} записів."),
         reply_markup=auto_copy_criteria_keyboard(entry), parse_mode="HTML",
@@ -740,10 +774,10 @@ async def _clear_blocklist(callback, state, entry_id):
 
 async def _sort_screen(callback, state, entry_id):
     entry_id = int(entry_id)
-    entry = _entry_or_error(await service.get_overview(), entry_id)
+    entry = _criteria_target(await service.get_overview(), entry_id)
     await _show(
         callback,
-        f"<b>↕️ Порядок вибору лотів</b> — {escape(category_name(entry))}\n\n"
+        f"<b>↕️ Порядок вибору лотів</b> — {escape(_target_name(entry))}\n\n"
         "Найсильніші продавці — рейтинг × кількість відгуків, онлайн, автовидача "
         "(не більше 2 лотів від одного продавця).\n"
         "Найдешевші — за зростанням ціни.\nНайбільше відгуків — продавці з найбільшою кількістю відгуків.",
@@ -761,19 +795,24 @@ async def _set_sort(callback, state, entry_id, key):
 
 async def _ask_reset_criteria(callback, state, entry_id):
     entry_id = int(entry_id)
-    entry = _entry_or_error(await service.get_overview(), entry_id)
-    await _show(
-        callback,
-        f"<b>Замінити критерії «{escape(category_name(entry))}» на типовий фільтр «Ринку»?</b>\n\n"
-        "Поточні межі, перемикачі й чорний список цієї категорії буде замінено.",
-        auto_copy_confirm_keyboard("↩️ Так, замінити", f"cm!:{entry_id}", f"cr:{entry_id}"),
-    )
+    entry = _criteria_target(await service.get_overview(), entry_id)
+    if entry_id == service.COMMON:
+        question = ("<b>Замінити загальні критерії на фільтр сторінки «Ринок»?</b>\n\n"
+                    "Зміна одразу подіє на всі категорії без власних критеріїв.")
+        yes = "↩️ Так, замінити"
+    else:
+        question = (f"<b>Перейти на загальні критерії в «{escape(category_name(entry))}»?</b>\n\n"
+                    "Власні критерії й порядок цієї категорії буде видалено; далі вона братиме загальні.")
+        yes = "🌐 Так, перейти"
+    await _show(callback, question, auto_copy_confirm_keyboard(yes, f"cm!:{entry_id}", f"cr:{entry_id}"))
 
 
 async def _reset_criteria(callback, state, entry_id):
     entry_id = int(entry_id)
     overview = await service.reset_filters(entry_id)
-    await _show_criteria(callback, entry_id, "↩️ Критерії взято з типового фільтра «Ринку».", overview)
+    note = ("↩️ Загальні критерії взято з фільтра «Ринку»." if entry_id == service.COMMON
+            else "🌐 Категорія тепер бере загальні критерії.")
+    await _show_criteria(callback, entry_id, note, overview)
 
 
 async def _ask_restart(callback, state, entry_id):

@@ -167,18 +167,16 @@ def _replacement_candidates(db: Session, client: FunPayClient, category_id: int)
     """Competitor offers that may replace a copy in this category, best first.
 
     The category's auto-copy criteria are used when it is in the auto-copy
-    queue; otherwise the market page's default filter.
+    queue; otherwise the common auto-copy criteria and order.
     """
-    from app.api.market import OfferFilterRead  # parses the saved filter JSON
-
     app = db.get(AppSettings, 1)
     entry = db.scalar(select(AutoCopyCategory).where(AutoCopyCategory.category_id == category_id))
     if entry is not None:
-        filters, sort = auto_copy.entry_filter(entry, app), auto_copy.entry_sort(entry)
+        filters, sort = auto_copy.entry_filter(entry, app), auto_copy.entry_sort(entry, app)
         skipped = set(entry.skipped_offer_ids or [])
     else:
-        filters = OfferFilterRead(**((app.market_filters if app else None) or {})).to_filter()
-        sort, skipped = "strongest", set()
+        filters, sort = auto_copy.common_filter(app), auto_copy.common_sort(app)
+        skipped = set()
     with funpay_errors():
         candidates = copy_candidates(db, client, category_id, filters, sort=sort)
     excluded = auto_copy.already_copied(db, category_id) | skipped | _replacement_skips.get(category_id, set())
