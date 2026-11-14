@@ -91,6 +91,8 @@ cp .env.example .env
 | `AI_EMOJI_MODE` | Емоджі в AI-текстах: `match` (нові, у кількості як в оригіналі), `always` або `off`. |
 | `MONITOR_ENABLED`, `MONITOR_INTERVAL_MINUTES` | `true` — фонова перевірка лотів і продажів кожні N хвилин (типово 15). За замовчуванням вимкнено. |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Необов'язково: сповіщення в Telegram. Бота створи через @BotFather, напиши йому хоча б одне повідомлення; ID чату — твій ID користувача або групи. |
+| `TELEGRAM_ALLOWED_USER_IDS` | ID користувачів Telegram через кому, яким дозволено керувати ботом. |
+| `TELEGRAM_BOT_IN_SERVER` | `true` (типово): бот запускається разом із вебсервером однією командою. `false` — запускати окремо `python -m app.telegram.main`. Не запускай обидва одночасно. |
 
 #### Як отримати `FUNPAY_GOLDEN_KEY`
 

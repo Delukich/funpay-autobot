@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str | None = None
     TELEGRAM_CHAT_ID: str | None = None
     TELEGRAM_ALLOWED_USER_IDS: str | None = None
+    # Start the Telegram bot together with the web server (needs the token and
+    # TELEGRAM_ALLOWED_USER_IDS). Set to false to run app.telegram.main separately.
+    TELEGRAM_BOT_IN_SERVER: bool = True
 
     model_config = SettingsConfigDict(
         env_file=".env",

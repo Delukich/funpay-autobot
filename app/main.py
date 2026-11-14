@@ -26,6 +26,7 @@ from app.jobs.auto_copy import auto_copy_loop
 from app.jobs.monitor import monitor_loop
 from app.jobs.original_watch import original_watch_loop
 from app.jobs.runner import publication_worker_loop
+from app.telegram import main as telegram_bot
 
 # Uvicorn configures only its own loggers; show the application's INFO
 # messages (worker progress, publication results) in the console too.
@@ -45,6 +46,9 @@ async def lifespan(app: FastAPI):
         # Idle until auto-copy is switched on in the UI.
         tasks.append(asyncio.create_task(auto_copy_loop(), name="auto-copy"))
         tasks.append(asyncio.create_task(original_watch_loop(), name="original-watch"))
+    if telegram_bot.runs_in_server():
+        # One command for everything: the bot polls Telegram inside this process.
+        tasks.append(asyncio.create_task(telegram_bot.run_in_server(), name="telegram-bot"))
 
     try:
         yield

@@ -94,13 +94,7 @@ async def originals_search_handler(message: Message, state: FSMContext):
     )
 
 
-@router.message(lambda message: message.text == "⚙️ Автокопіювання")
-async def auto_copy_menu_handler(message: Message):
-    await message.answer(
-        "Керування автокопіюванням буде доступне тут."
-    )
-
-
+# «⚙️ Автокопіювання» lives in app/telegram/auto_copy_handlers.py.
 
 
 @router.callback_query(F.data.startswith("orig:"))
