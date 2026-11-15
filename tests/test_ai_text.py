@@ -36,6 +36,36 @@ def test_parse_handles_fences_and_extra_text():
         ai_prompts.parse_bilingual(json.dumps({"ru": LISTING}))
 
 
+def test_empty_description_and_invalid_json_structure_are_rejected():
+    with pytest.raises(AITextError, match="коректні назву й опис"):
+        ai_prompts.parse_listing(json.dumps({"title": "Title", "description": "  "}))
+    with pytest.raises(AITextError, match="зайвими або відсутніми"):
+        ai_prompts.parse_listing(json.dumps({"title": "Title", "description": "Desc", "extra": "x"}))
+    with pytest.raises(AITextError, match="ru та en"):
+        ai_prompts.parse_bilingual(json.dumps({"ru": LISTING, "en": LISTING, "debug": "x"}))
+
+
+def test_bilingual_prompt_requires_fluent_english_and_repair_feedback():
+    prompt = ai_prompts.bilingual_prompt(
+        "Account", "Level 50", {}, refusal_reason="Detailed description: incorrect English.")
+    assert "idiomatic English" in prompt
+    assert "complete sentences" in prompt
+    assert "Detailed description: incorrect English." in prompt
+    assert "do not add details to satisfy the rejection" in prompt
+
+
+def test_funpay_english_description_refusal_is_classified_without_marking_uncertain():
+    from app.services.funpay_publisher import (
+        UNCERTAIN_PUBLISH_MARKER,
+        is_english_description_rejection,
+    )
+
+    assert is_english_description_rejection(
+        "Заповніть усі поля. Detailed description: некоректний англійський опис.")
+    assert not is_english_description_rejection(
+        f"{UNCERTAIN_PUBLISH_MARKER} Detailed description: unavailable")
+
+
 # --- Gemini --------------------------------------------------------------
 
 def api_error(code, status, message="x"):

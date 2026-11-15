@@ -10,6 +10,11 @@ from app.db.models import AppSettings
 logger = logging.getLogger(__name__)
 
 
+# FunPay prints "¤" (the generic currency sign) where it has no session to
+# pick a currency for; it must never replace the real account currency.
+PLACEHOLDER_CURRENCIES = frozenset({"¤"})
+
+
 def remember_funpay_currency(db: Session, currency: str | None) -> None:
     """Store the FunPay account currency seen on any FunPay page (best effort).
 
@@ -17,7 +22,7 @@ def remember_funpay_currency(db: Session, currency: str | None) -> None:
     their price in it.
     """
     currency = (currency or "").strip()
-    if not currency or len(currency) > 10:
+    if not currency or len(currency) > 10 or currency in PLACEHOLDER_CURRENCIES:
         return
     try:
         app = db.get(AppSettings, 1)
@@ -37,7 +42,9 @@ def remember_funpay_currency(db: Session, currency: str | None) -> None:
 
 def funpay_currency(db: Session) -> str | None:
     app = db.get(AppSettings, 1)
-    return app.funpay_currency if app else None
+    value = app.funpay_currency if app else None
+    # A placeholder saved by an older version is treated as "unknown".
+    return None if value in PLACEHOLDER_CURRENCIES else value
 
 
 MIN_PRICE_MULTIPLIER = Decimal("0.5")

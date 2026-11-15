@@ -21,6 +21,7 @@ from app.services.funpay_publisher import (
     publish_offer,
 )
 from dataclasses import replace
+from types import SimpleNamespace
 from tests.test_funpay_offers import FORM_44
 
 
@@ -239,6 +240,40 @@ def test_uncertain_source_copy_binds_unique_new_fully_verified_offer():
     client = CandidateFormClient(
         _candidate_form(request, active=request.make_active),
         before=[replace(offer(78, REQUEST.title), price=REQUEST.price)],
+    )
+
+    result = publish_offer(client, request)
+
+    assert result.offer_id == 78
+    assert result.reused is True
+    assert client.saved is None
+
+
+def test_uncertain_copy_falls_back_to_public_owner_verified_offer_when_edit_form_fails():
+    request = replace(
+        _verified_request(), source_offer_id=900, amount=1, allow_create=False,
+        known_existing_offer_ids=frozenset({77}),
+    )
+
+    class PubliclyVerifiableClient(CandidateFormClient):
+        def get_offer_form(self, node_id, offer_id=None):
+            raise FunPayPageError("edit form unavailable")
+
+        def probe_offer(self, offer_id):
+            return 200, (
+                '<div class="product-page product-page-with-chat"><div '
+                'data-offer="lot:78" data-seller="123"></div>'
+                '<div class="param-list"><div class="param-item">'
+                '<h5>Докладний опис:</h5><div>Повний доступ</div>'
+                '</div></div></div>'
+            )
+
+        def get_account_info(self):
+            return SimpleNamespace(user_id=123)
+
+    client = PubliclyVerifiableClient(
+        _candidate_form(request),
+        before=[replace(offer(78, request.title, active=True), price=request.price)],
     )
 
     result = publish_offer(client, request)

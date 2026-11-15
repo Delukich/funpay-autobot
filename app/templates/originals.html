@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+
+{% block title %}Знайти оригінал{% endblock %}
+
+{% block content %}
+<section class="panel" id="find-original">
+  <p class="muted">Встав назву проданого лота — знайду, з якого лота конкурента його скопійовано.</p>
+  <form id="original-form" class="search-row">
+    <input id="original-query" type="search" maxlength="500"
+           placeholder="Назва лота з FunPay" required />
+    <button type="submit" class="btn-primary">Знайти</button>
+  </form>
+  <p id="original-message" class="message" role="status"></p>
+  <div id="original-results" class="original-list"></div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const MATCH_LABELS = {
+    exact: ["Точний збіг", "badge badge-success"],
+    with_params: ["Збіг (з параметрами FunPay)", "badge badge-success"],
+    similar: ["Схожа назва — перевір", "badge badge-warning"],
+  };
+  const originalMessage = document.getElementById("original-message");
+  const originalResults = document.getElementById("original-results");
+
+  function renderOriginalDetails(box, data) {
+    box.replaceChildren();
+    if (!data.available) {
+      box.append(el("p", { className: "message is-error" },
+        "Оригінал більше не доступний на FunPay — продавець видалив або сховав лот."));
+      return;
+    }
+    const facts = [];
+    if (data.price !== null) facts.push(`ціна зараз ${formatMoney(data.price, data.currency || "")}`);
+    if (data.amount) facts.push(`наявність ${data.amount}`);
+    if (data.auto_delivery) facts.push("автовидача");
+    if (data.price === null) facts.push("у списку категорії зараз не показується");
+    const params = Object.entries(data.params)
+      .filter(([label]) => !/опис|description/i.test(label))
+      .map(([label, value]) => `${label}: ${value}`).join(" · ");
+    box.append(
+      el("p", {}, "Продавець: ",
+        data.seller_url
+          ? el("a", { href: data.seller_url, target: "_blank", rel: "noopener noreferrer" }, data.seller || data.seller_id)
+          : (data.seller || "—"),
+        facts.length ? ` · ${facts.join(" · ")}` : ""),
+      params ? el("p", { className: "muted" }, params) : "",
+      data.images && data.images.length
+        ? el("p", {}, `Фото в оригіналі (${data.images.length}): `,
+            ...data.images.slice(0, 10).flatMap((url, index) => [
+              index ? ", " : "",
+              el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, `фото ${index + 1}`),
+            ]))
+        : "",
+      el("pre", { className: "copy-text" },
+        [data.short_description, data.description].filter(Boolean).join("\n\n") || "Опису немає."),
+    );
+  }
+
+  function renderOriginalMatch(item) {
+    const [label, badge] = MATCH_LABELS[item.match] || [item.match, "badge"];
+    const details = el("div", { className: "original-details" });
+    const show = el("button", { type: "button", className: "btn-small btn-primary" }, "Показати оригінал");
+    show.addEventListener("click", async () => {
+      show.disabled = true;
+      details.replaceChildren(el("p", { className: "muted" }, "Завантажую оригінал з FunPay…"));
+      try {
+        const query = item.category_id ? `?category_id=${item.category_id}` : "";
+        renderOriginalDetails(details, await requestJson(`/api/originals/${item.original_offer_id}${query}`));
+      } catch (error) {
+        details.replaceChildren(el("p", { className: "message is-error" }, error.message));
+        show.disabled = false;
+      }
+    });
+    return el("article", { className: "item-card" },
+      el("p", { className: "meta" }, el("span", { className: badge }, label),
+        item.category ? ` ${item.category}` : ""),
+      el("h3", {}, "Твій лот: ", item.our_url
+        ? el("a", { href: item.our_url, target: "_blank", rel: "noopener noreferrer" }, item.title)
+        : item.title),
+      el("p", { className: "muted" },
+        item.our_offer_id ? `Лот #${item.our_offer_id}` : "Ще не опубліковано",
+        item.our_price !== null ? ` · твоя ціна ${formatMoney(item.our_price, item.currency || "")}` : "",
+        ` · чернетка №${item.draft_id}`),
+      el("p", {}, el("strong", {}, "Оригінал: "),
+        el("a", { href: item.original_url, target: "_blank", rel: "noopener noreferrer" },
+          `лот конкурента #${item.original_offer_id}`)),
+      el("div", { className: "actions" }, show),
+      details,
+    );
+  }
+
+  async function searchOriginal(query) {
+    originalResults.replaceChildren();
+    setMessage(originalMessage, "Шукаю…");
+    try {
+      const data = await requestJson(`/api/originals/search?q=${encodeURIComponent(query)}`);
+      if (!data.matches.length) {
+        setMessage(originalMessage,
+          "Не знайдено: цей лот не скопійований ботом або його назву змінили. Перевір, чи назва вставлена повністю.",
+          "error");
+        return;
+      }
+      setMessage(originalMessage, data.matches.length === 1 ? "Знайдено." : `Знайдено варіантів: ${data.matches.length}.`, "success");
+      originalResults.replaceChildren(...data.matches.map(renderOriginalMatch));
+    } catch (error) {
+      setMessage(originalMessage, error.message, "error");
+    }
+  }
+
+  document.getElementById("original-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const query = document.getElementById("original-query").value.trim();
+    if (query) searchOriginal(query);
+  });
+
+  // /originals?q=<title> (from the overview's orders) searches right away.
+  const initialQuery = new URLSearchParams(location.search).get("q");
+  const queryInput = document.getElementById("original-query");
+  if (initialQuery) {
+    queryInput.value = initialQuery;
+    searchOriginal(initialQuery);
+  } else {
+    queryInput.focus();
+  }
+</script>
+{% endblock %}

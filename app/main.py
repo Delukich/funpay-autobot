@@ -148,6 +148,11 @@ def dashboard(request: Request):
     return render_page(request, "index.html", "home")
 
 
+@app.get("/originals", response_class=HTMLResponse, include_in_schema=False)
+def originals_page(request: Request):
+    return render_page(request, "originals.html", "originals")
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "app": "FunPay AutoBot"}

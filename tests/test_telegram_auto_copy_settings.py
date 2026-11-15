@@ -1,6 +1,7 @@
 """Telegram auto-copy: copy price multiplier, pacing, and the bot inside the server."""
 
 import asyncio
+import multiprocessing
 from decimal import Decimal
 
 import pytest
@@ -165,6 +166,38 @@ def test_bot_runs_in_server_only_when_configured(monkeypatch):
     monkeypatch.setattr(settings, "TELEGRAM_BOT_IN_SERVER", True)
     monkeypatch.setattr(settings, "TELEGRAM_ALLOWED_USER_IDS", None)
     assert not telegram_main.runs_in_server()  # never start a bot anyone could control
+
+
+def test_only_one_polling_process_can_claim_a_token():
+    with telegram_main._claim_polling_process("test-token-never-sent"):
+        with pytest.raises(telegram_main.TelegramPollingConflict, match="Telegram polling"):
+            with telegram_main._claim_polling_process("test-token-never-sent"):
+                pass
+
+
+def _hold_polling_slot(ready, release):
+    with telegram_main._claim_polling_process("cross-process-test-token"):
+        ready.set()
+        release.wait(10)
+
+
+def test_polling_file_lock_blocks_a_second_process():
+    context = multiprocessing.get_context("spawn")
+    ready, release = context.Event(), context.Event()
+    process = context.Process(target=_hold_polling_slot, args=(ready, release))
+    process.start()
+    try:
+        assert ready.wait(10)
+        with pytest.raises(telegram_main.TelegramPollingConflict):
+            with telegram_main._claim_polling_process("cross-process-test-token"):
+                pass
+    finally:
+        release.set()
+        process.join(10)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+    assert process.exitcode == 0
 
 
 def test_dispatcher_is_built_once_with_auto_copy_first():

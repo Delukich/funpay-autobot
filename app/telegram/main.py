@@ -8,7 +8,13 @@ Telegram lets only ONE process poll a bot: with TELEGRAM_BOT_IN_SERVER=true
 """
 
 import asyncio
+from contextlib import contextmanager
+import hashlib
 import logging
+import os
+from pathlib import Path
+import tempfile
+import threading
 
 from aiogram import Bot, Dispatcher
 
@@ -20,6 +26,59 @@ logger = logging.getLogger(__name__)
 
 # Routers can be attached to one dispatcher only, so it is built once per process.
 _dispatcher: Dispatcher | None = None
+_polling_process_lock = threading.Lock()
+
+
+class TelegramPollingConflict(RuntimeError):
+    """This token already has a polling process in the current installation."""
+
+
+@contextmanager
+def _claim_polling_process(token: str):
+    """Cross-process, token-scoped lock; OS releases it if the bot crashes."""
+    if not _polling_process_lock.acquire(blocking=False):
+        raise TelegramPollingConflict("Telegram polling уже запущений у цьому процесі.")
+
+    stream = None
+    locked = False
+    try:
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()[:24]
+        lock_path = Path(tempfile.gettempdir()) / f"funpay-telegram-{token_hash}.lock"
+        stream = lock_path.open("a+b")
+        stream.seek(0, os.SEEK_END)
+        if stream.tell() == 0:
+            stream.write(b"\0")
+            stream.flush()
+        stream.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except OSError as exc:
+            raise TelegramPollingConflict(
+                "Інший процес уже опитує Telegram для цього токена. "
+                "Зупини його або вимкни Telegram у сервері перед окремим запуском."
+            ) from exc
+        yield
+    finally:
+        if stream is not None:
+            if locked:
+                try:
+                    stream.seek(0)
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    logger.exception("Could not release Telegram polling lock file")
+            stream.close()
+        _polling_process_lock.release()
 
 
 def telegram_configured() -> bool:
@@ -42,12 +101,17 @@ def build_dispatcher() -> Dispatcher:
 
 
 async def run_bot(handle_signals: bool = True) -> None:
-    bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
     try:
-        logger.info("Telegram bot is starting...")
-        await build_dispatcher().start_polling(bot, handle_signals=handle_signals)
-    finally:
-        await bot.session.close()
+        with _claim_polling_process(settings.TELEGRAM_BOT_TOKEN):
+            bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
+            try:
+                logger.info("Telegram bot is starting...")
+                await build_dispatcher().start_polling(bot, handle_signals=handle_signals)
+            finally:
+                await bot.session.close()
+    except TelegramPollingConflict as exc:
+        logger.error("Telegram polling was not started: %s", exc)
+        raise
 
 
 async def run_in_server() -> None:

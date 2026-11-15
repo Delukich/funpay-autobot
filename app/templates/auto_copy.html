@@ -1,17 +1,12 @@
 {% extends "base.html" %}
 
 {% block title %}Автокопіювання{% endblock %}
-{% block eyebrow %}Автоматична публікація{% endblock %}
-{% block lead %}
-<p class="lead">
-  Бот сам публікує копії лотів конкурентів (з новим AI-текстом) у вибраних категоріях —
-  за твоїми критеріями і по черзі.
-</p>
-{% endblock %}
 
 {% block content %}
 <section class="panel">
-  <h2>Як це працює</h2>
+  <h2>Керування</h2>
+  <details class="pacing-box howto">
+  <summary>Як це працює</summary>
   <ol class="steps">
     <li><strong>Додай категорію</strong> і задай, скільки копій там опублікувати.</li>
     <li><strong>Налаштуй критерії</strong>: які лоти конкурентів підходять (рейтинг, відгуки, ціна…)
@@ -20,6 +15,7 @@
       по одному лоту з випадковою паузою і переходить далі, коли ціль досягнута або FunPay
       не дає створювати лоти.</li>
   </ol>
+  </details>
 
   <div class="stat-grid">
     <div class="stat"><span>Автокопіювання</span><strong id="state-enabled">—</strong></div>
@@ -36,11 +32,7 @@
 
   <details id="pacing-box" class="pacing-box">
     <summary>Пауза між лотами і денний ліміт</summary>
-    <p class="field-hint">
-      Діє на <strong>будь-яку</strong> публікацію: автокопіювання, кнопку копіювання на «Ринку» і чергу
-      «Публікацій». Між двома лотами бот чекає випадковий час у цьому діапазоні — так публікації
-      не йдуть рівними інтервалами.
-    </p>
+    <p class="field-hint">Діє на всі публікації. Пауза щоразу випадкова в цих межах.</p>
     <form id="pacing-form" class="form-grid">
       <div class="field">
         <label for="pacing-min">Пауза від, секунд</label>
@@ -57,7 +49,7 @@
       </div>
       <div class="actions span-all">
         <button type="submit" class="btn-primary">Зберегти</button>
-        <button id="pacing-reset" type="button">Повернути типові (.env)</button>
+        <button id="pacing-reset" type="button">Скинути</button>
       </div>
     </form>
     <p id="pacing-message" class="message" role="status"></p>
@@ -65,12 +57,8 @@
 
   <details id="multiplier-box" class="pacing-box">
     <summary>Ціна копій (множник)</summary>
-    <p class="field-hint">
-      Ціна нового лота для покупця = ціна конкурента × множник. <strong>1</strong> — така сама ціна,
-      <strong>1.2</strong> — на 20% дорожче, <strong>0.95</strong> — на 5% дешевше. Діє на <strong>будь-яке</strong>
-      копіювання: автокопіювання, кнопку на «Ринку» і автозаміну. Комісію FunPay бот враховує сам.
-      Уже опубліковані лоти не змінюються. Ціни — у валюті акаунта FunPay<span data-currency-label></span>.
-    </p>
+    <p class="field-hint">Ціна для покупця = ціна конкурента × множник. Комісію FunPay враховано;
+      уже опубліковані лоти не змінюються.</p>
     <form id="multiplier-form" class="form-grid">
       <div class="field">
         <label for="multiplier-input">Множник</label>
@@ -86,11 +74,7 @@
 
   <details id="common-box" class="pacing-box">
     <summary>Загальні критерії (для всіх категорій)</summary>
-    <p class="field-hint">
-      Які лоти конкурентів копіювати і в якому порядку — для <strong>усіх</strong> категорій, у яких
-      не задано власних критеріїв. Зміна тут одразу діє на всі ці категорії. Категорії з власними
-      критеріями не змінюються.
-    </p>
+    <p class="field-hint">Діють для всіх категорій без власних критеріїв.</p>
     <p id="common-summary" class="queue-criteria common-summary"></p>
     <div id="common-criteria"></div>
     <div class="actions common-actions">
@@ -117,13 +101,11 @@
       <button type="submit" class="btn-primary">Додати в чергу</button>
     </div>
   </form>
-  <p class="field-hint">Типово категорія бере загальні критерії. Обери «Власні критерії», щоб задати окремі для неї.</p>
   <p id="add-message" class="message" role="status"></p>
 </section>
 
 <section class="panel">
   <h2>Черга категорій</h2>
-  <p class="muted">Обробляються зверху вниз. «Скопійовано» — живі лоти, які створив бот у цій категорії.</p>
   <p id="list-message" class="message" role="status"></p>
   <div id="queue" class="queue-list"><p class="muted">Завантаження...</p></div>
 </section>
@@ -374,7 +356,7 @@
     if (!document.getElementById("pacing-box").open) fillPacingForm(pacing);
     const multiplier = Number(state.price_multiplier);
     document.getElementById("state-multiplier").textContent =
-      multiplier === 1 ? "як у конкурента" : `×${multiplier}`;
+      multiplier === 1 ? "без націнки" : `×${multiplier}`;
     if (!document.getElementById("multiplier-box").open) fillMultiplierForm(multiplier);
     const toggle = document.getElementById("toggle-button");
     toggle.textContent = state.enabled ? "Вимкнути автокопіювання" : "Увімкнути автокопіювання";

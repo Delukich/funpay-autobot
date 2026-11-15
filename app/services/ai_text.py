@@ -87,7 +87,8 @@ def rewrite_listing_bilingual(
     params: dict[str, str] | None = None,
     *,
     deadline: float | None = None,
+    refusal_reason: str | None = None,
 ) -> dict[str, dict[str, str]]:
     """Rewrite a listing in Russian and English with ONE request (half the quota)."""
-    prompt = ai_prompts.bilingual_prompt(title, description, params)
+    prompt = ai_prompts.bilingual_prompt(title, description, params, refusal_reason)
     return _generate(prompt, ai_prompts.BILINGUAL_SCHEMA, ai_prompts.parse_bilingual, deadline)

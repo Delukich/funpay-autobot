@@ -21,6 +21,7 @@ import httpx
 
 from app.core.errors import ServiceError
 from app.integrations.funpay.client import FunPayClient
+from app.integrations.funpay.offer_detail import parse_offer_detail
 from app.integrations.funpay.offers import FunPayPageError, OfferForm, OwnOffer
 from app.services import publish_pacing
 
@@ -43,6 +44,22 @@ class TransientPublishError(PublishError):
 
 
 UNCERTAIN_PUBLISH_MARKER = "[FUNPAY_RESULT_UNCERTAIN]"
+DESCRIPTION_RETRY_MARKER = "[FUNPAY_DESCRIPTION_RETRY_USED]"
+DESCRIPTION_RETRY_READY_MARKER = "[FUNPAY_DESCRIPTION_RETRY_READY]"
+
+
+def is_english_description_rejection(message: str | None) -> bool:
+    """True only for a definitive FunPay validation error on the EN description."""
+    text = (message or "").casefold()
+    if UNCERTAIN_PUBLISH_MARKER.casefold() in text:
+        return False
+    return any(marker in text for marker in (
+        "detailed description:",
+        "english description:",
+        "опис англійською:",
+        "описание на английском:",
+        "fields[desc][en]",
+    ))
 
 
 class UncertainPublishError(PermanentPublishError):
@@ -290,11 +307,54 @@ def _reconcile_offer(
             if offer_form_matches_request(client, offer, request):
                 verified.append(offer)
         except Exception as exc:
+            # A newly published lot can be visible in the seller's list and
+            # public page while FunPay's edit form is temporarily unavailable
+            # or no longer parseable. Confirm its identity and ownership using
+            # the public page before retaining the uncertain state.
+            if _public_offer_matches_request(client, offer, request):
+                verified.append(offer)
+                continue
             raise UncertainPublishError(
                 f"{UNCERTAIN_PUBLISH_MARKER} Не вдалося перевірити форму можливого лота #{offer.offer_id}. "
                 "Автоматичне створення заблоковано; потрібна ручна звірка."
             ) from exc
     return verified
+
+
+def _public_offer_matches_request(
+    client: FunPayClient, offer: OwnOffer, request: PublishRequest
+) -> bool:
+    """Fallback verification when the edit form itself cannot be loaded.
+
+    The candidate must be a new own offer with the requested identity, price,
+    quantity and activity, and its public detail page must resolve to the same
+    offer owned by the authenticated account.
+    """
+    if (
+        not _summary_matches_strictly(offer.summary, request)
+        or offer.price != request.price
+        or _parse_offer_amount(offer.amount) != request.amount
+        or offer.is_active != request.make_active
+    ):
+        return False
+    try:
+        status, body = client.probe_offer(offer.offer_id)
+        if status != 200:
+            return False
+        detail = parse_offer_detail(body)
+        if (
+            detail.offer_id != offer.offer_id
+            or not detail.seller_id
+            or _normalize(detail.description) != _normalize(request.description)
+            or len(detail.images) != len(_image_ids(request.images))
+            or detail.auto_delivery
+            != (request.auto_delivery_enabled or bool(request.auto_delivery_items))
+        ):
+            return False
+        account = client.get_account_info()
+        return detail.seller_id == str(account.user_id)
+    except Exception:
+        return False
 
 
 def _state_warning(offer: OwnOffer, request: PublishRequest) -> str | None:

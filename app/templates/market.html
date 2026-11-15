@@ -1,13 +1,6 @@
 {% extends "base.html" %}
 
 {% block title %}Ринок{% endblock %}
-{% block eyebrow %}Аналіз категорії{% endblock %}
-{% block lead %}
-<p class="lead">
-  Застосунок переглядає лоти інших продавців у категорії та рахує ціни.
-  Для лота конкурента можна згенерувати оригінальний опис і одразу опублікувати власний лот.
-</p>
-{% endblock %}
 
 {% block content %}
 <section class="panel">
@@ -22,8 +15,10 @@
         <ul class="category-picker-results" hidden></ul>
       </div>
     </div>
-    <fieldset class="span-all">
-      <legend>Фільтр лотів для аналізу</legend>
+    <details id="filter-box" class="filter-box span-all">
+      <summary>Фільтр лотів <span id="filter-summary" class="summary-hint"></span></summary>
+    <fieldset>
+      <legend>Які лоти конкурентів враховувати</legend>
       <div class="form-grid filter-grid">
         <div class="field">
           <label for="min-rating">Рейтинг від, ★</label>
@@ -60,11 +55,9 @@
         <textarea id="seller-blocklist" data-filter="seller_blocklist" rows="3"
                   placeholder="Нік, ID або посилання на профіль — по одному в рядку або через кому"></textarea>
       </div>
-      <p class="field-hint">
-        Порожнє поле — без обмеження. Продавці без відгуків мають рейтинг 0.
-        Фільтр діє на ціни, найсильніші лоти й ціну за схожими лотами.
-      </p>
+      <p class="field-hint">Порожнє поле — без обмеження.</p>
     </fieldset>
+    </details>
     <div class="actions">
       <button id="analyze-button" class="btn-primary" type="button">Проаналізувати</button>
       <button id="refresh-button" type="button">Оновити дані з FunPay</button>
@@ -90,13 +83,7 @@
   </div>
 
   <h3>Найсильніші лоти</h3>
-  <p class="field-hint">Рейтинг продавця × кількість відгуків, онлайн, автовидача. Рекламні лоти не враховуються.</p>
-  <div class="table-wrap">
-    <table class="table">
-      <thead><tr><th>Назва</th><th>Ціна</th><th>Продавець</th><th>Особливості</th><th></th></tr></thead>
-      <tbody id="top-body"></tbody>
-    </table>
-  </div>
+  <div id="top-body" class="offer-list"></div>
 </section>
 
 <section id="builder-panel" class="panel" hidden>
@@ -196,7 +183,28 @@
       if (control.type === "checkbox") control.checked = Boolean(value);
       else control.value = value ?? "";
     }
+    showFilterSummary();
   }
+
+  // One line under the folded filter: what is active, or "усі лоти".
+  function showFilterSummary() {
+    const f = readFilters();
+    const parts = [];
+    const span = (low, high, label, unit = "") => {
+      if (low !== undefined && high !== undefined) parts.push(`${label} ${low}–${high}${unit}`);
+      else if (low !== undefined) parts.push(`${label} від ${low}${unit}`);
+      else if (high !== undefined) parts.push(`${label} до ${high}${unit}`);
+    };
+    span(f.min_rating, f.max_rating, "рейтинг", "★");
+    span(f.min_reviews, f.max_reviews, "відгуків");
+    span(f.min_price, f.max_price, "ціна");
+    if (f.online_only) parts.push("онлайн");
+    if (f.auto_delivery_only) parts.push("автовидача");
+    if (f.skip_rentals) parts.push("без оренди");
+    if (f.seller_blocklist) parts.push("чорний список");
+    document.getElementById("filter-summary").textContent = parts.length ? `· ${parts.join(" · ")}` : "· усі лоти";
+  }
+  document.getElementById("filter-box").addEventListener("input", showFilterSummary);
 
   const EXCLUDED_LABELS = {
     blocked: "чорний список",
@@ -215,8 +223,9 @@
       .join(", ");
   }
 
-  function stat(label, value) {
-    return el("div", { className: "stat" }, el("span", { className: "muted" }, label), el("strong", {}, value));
+  function stat(label, value, note) {
+    return el("div", { className: "stat" }, el("span", { className: "muted" }, label), el("strong", {}, value),
+      note ? el("small", {}, note) : null);
   }
 
   function renderAnalysis(data) {
@@ -224,12 +233,9 @@
     document.getElementById("analysis-heading").textContent = `2. Огляд ринку: ${data.game} → ${data.category}`;
 
     document.getElementById("analysis-summary").replaceChildren(
-      stat(
-        "Лотів",
-        data.matched === data.total
-          ? `${data.regular}${data.promoted ? ` (+${data.promoted} реклама)` : ""}`
-          : `${data.matched} з ${data.total}`,
-      ),
+      data.matched === data.total
+        ? stat("Лотів", formatCount(data.regular), data.promoted ? `+${data.promoted} рекламних` : null)
+        : stat("Лотів під фільтр", formatCount(data.matched), `з ${formatCount(data.total)}`),
       stat("Мінімальна ціна", formatMoney(data.prices.min, currency)),
       stat("Нижня чверть", formatMoney(data.prices.p25, currency)),
       stat("Медіана", formatMoney(data.prices.median, currency)),
@@ -266,29 +272,46 @@
         : [el("tr", {}, el("td", { colSpan: 3 }, "У цій категорії немає параметрів."))]),
     );
 
-    document.getElementById("top-body").replaceChildren(
-      ...data.top_offers.map((offer) => {
-        const copyButton = el("button", { type: "button", className: "btn-primary" }, "Копіювати та опублікувати");
+    const multiplier = priceMultiplier();
+    const topList = document.getElementById("top-body");
+    topList.replaceChildren(
+      ...data.top_offers.map((offer, index) => {
+        const copyButton = el("button", { type: "button", className: "btn-primary btn-small" }, "Копіювати та опублікувати");
         copyButton.dataset.copyPublish = "";
         copyButton.dataset.offerId = String(offer.offer_id);
         const copyStatus = el("p", { className: "message", role: "status" });
         copyStatus.dataset.copyStatus = "";
         const previewButton = el("button", { type: "button", className: "btn-small" }, "Переглянути копію");
         previewButton.dataset.previewCopy = String(offer.offer_id);
-        const action = el("td", {},
-          el("a", { href: offer.url, target: "_blank", rel: "noopener noreferrer" }, "Відкрити"),
-          el("div", { className: "actions" }, previewButton, copyButton),
+        const badges = [
+          offer.online ? el("span", { className: "badge badge-success" }, "онлайн") : null,
+          offer.auto_delivery ? el("span", { className: "badge" }, "автовидача") : null,
+        ].filter(Boolean);
+        const card = el("article", { className: "offer-card" },
+          el("span", { className: "offer-rank" }, String(index + 1)),
+          el("div", { className: "offer-main" },
+            el("a", { className: "offer-title", href: offer.url, target: "_blank", rel: "noopener noreferrer",
+              title: offer.title }, offer.title),
+            el("div", { className: "offer-meta" },
+              el("span", {}, offer.seller),
+              el("span", { className: "offer-rating" }, `${offer.rating ?? "—"}★`),
+              el("span", {}, `${Number(offer.reviews).toLocaleString("uk-UA")} відгуків`),
+              ...badges)),
+          el("div", { className: "offer-price" },
+            el("strong", {}, formatMoney(offer.price, currency)),
+            multiplier !== 1 && offer.price !== null
+              ? el("span", {}, `твій: ${formatMoney(Number(offer.price) * multiplier, currency)}`)
+              : null),
+          el("div", { className: "offer-actions actions" }, previewButton, copyButton),
           copyStatus,
         );
-        return el("tr", {},
-          el("td", {}, offer.title),
-          el("td", { className: "nowrap" }, formatMoney(offer.price, currency)),
-          el("td", {}, `${offer.seller} · ${offer.rating ?? "—"}★ · ${offer.reviews} відгуків`),
-          el("td", {}, [offer.online ? "онлайн" : null, offer.auto_delivery ? "автовидача" : null].filter(Boolean).join(", ") || "—"),
-          action,
-        );
+        card.dataset.offerId = String(offer.offer_id);
+        return card;
       }),
     );
+    if (!data.top_offers.length) {
+      topList.append(el("p", { className: "muted" }, "Немає лотів, що підходять під фільтр."));
+    }
 
     renderParamFields(data.params);
     analysisPanel.hidden = false;
@@ -361,13 +384,13 @@
     };
   }
 
-  async function openCopyPreview(row, offerId) {
-    const next = row.nextElementSibling;
-    if (next && next.dataset.previewFor === offerId) { next.remove(); return; }
-    const cell = el("td", { colSpan: row.cells.length });
-    const previewRow = el("tr", { className: "copy-preview-row" }, cell);
+  async function openCopyPreview(card, offerId) {
+    const opened = card.querySelector(".copy-preview-row");
+    if (opened) { opened.remove(); return; }
+    const cell = el("div");
+    const previewRow = el("div", { className: "copy-preview-row" }, cell);
     previewRow.dataset.previewFor = offerId;
-    row.after(previewRow);
+    card.append(previewRow);
     const categoryId = analysis.category_id;
 
     async function generate() {
@@ -457,13 +480,13 @@
   document.getElementById("top-body").addEventListener("click", (event) => {
     const button = event.target.closest("[data-preview-copy]");
     if (!button || !analysis) return;
-    openCopyPreview(button.closest("tr"), button.dataset.previewCopy);
+    openCopyPreview(button.closest(".offer-card"), button.dataset.previewCopy);
   });
 
   document.getElementById("top-body").addEventListener("click", async (event) => {
     const button = event.target.closest("[data-copy-publish]");
     if (!button || !analysis) return;
-    const row = button.closest("tr");
+    const row = button.closest(".offer-card");
     const output = row.querySelector("[data-copy-status]");
     const offer = analysis.top_offers.find((item) => String(item.offer_id) === button.dataset.offerId);
     const priceText = offer ? formatMoney(Number(offer.price) * priceMultiplier(), analysis.currency || "") : "";
@@ -478,7 +501,7 @@
     try {
       const result = await requestJson(`/api/market/${analysis.category_id}/offers/${button.dataset.offerId}/copy-publish`, { method: "POST" });
       output.replaceChildren();
-      output.className = "message success";
+      output.className = "message is-success";
       output.append(document.createTextNode(`Опубліковано лот #${result.offer_id}. `));
       if (result.url) output.append(el("a", { href: result.url, target: "_blank", rel: "noopener noreferrer" }, "Відкрити власний лот"));
       if (result.reused) output.append(document.createTextNode(" (раніше створена публікація)"));

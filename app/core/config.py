@@ -60,8 +60,12 @@ class Settings(BaseSettings):
     # Watching the originals of copied lots (mode is chosen in Settings).
     # Each original is checked at most this often; a missing one is rechecked
     # sooner to confirm it.
-    ORIGINAL_CHECK_INTERVAL_MINUTES: int = 60
-    ORIGINAL_WATCH_TICK_SECONDS: int = 120
+    ORIGINAL_CHECK_INTERVAL_MINUTES: int = 15
+    ORIGINAL_WATCH_TICK_SECONDS: int = 15
+    ORIGINAL_WATCH_BATCH_SIZE: int = 100
+    ORIGINAL_WATCH_MAX_CONCURRENCY: int = 4
+    ORIGINAL_WATCH_INITIAL_REQUESTS_PER_SECOND: float = 1.0
+    ORIGINAL_WATCH_MAX_REQUESTS_PER_SECOND: float = 4.0
 
     # Background monitor: checks own offers and new sales on FunPay.
     MONITOR_ENABLED: bool = False

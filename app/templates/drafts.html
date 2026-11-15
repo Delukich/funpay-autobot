@@ -1,17 +1,11 @@
 {% extends "base.html" %}
 
 {% block title %}Чернетки{% endblock %}
-{% block eyebrow %}Підготовка оголошень{% endblock %}
-{% block lead %}
-<p class="lead">
-  Чернетка — це майбутній лот на FunPay. Обери товар, перевір тексти, ціну й
-  категорію, а потім познач чернетку готовою до публікації.
-</p>
-{% endblock %}
 
 {% block content %}
-<section class="panel">
-  <h2 id="form-heading">Нова чернетка</h2>
+<details id="draft-form-box" class="panel panel-collapsible">
+  <summary><h2 id="form-heading">Нова чернетка</h2>
+    <span class="summary-hint">заповнити вручну з товару</span></summary>
 
   <form id="draft-form" class="form-grid">
     <div class="field">
@@ -34,7 +28,6 @@
     <div class="field">
       <label for="price">Ціна <span id="price-currency"></span></label>
       <input id="price" name="price" type="number" min="0" step="0.01" />
-      <p class="field-hint">У валюті акаунта FunPay.</p>
     </div>
 
     <div class="field span-all">
@@ -64,10 +57,7 @@
         <button id="ai-ru" type="button" class="btn-small">Переписати з AI — російською</button>
         <button id="ai-en" type="button" class="btn-small">Переписати з AI — англійською</button>
       </div>
-      <p id="ai-message" class="field-hint">
-        AI перепише назву й опис, зберігши факти. Текст з'явиться в полях вище — перевір і збережи чернетку.
-        Англійська версія пишеться з російської, якщо англійської ще немає.
-      </p>
+      <p id="ai-message" class="field-hint">Текст з'явиться в полях вище — перевір і збережи.</p>
     </div>
 
     <div class="field">
@@ -79,10 +69,7 @@
     <div class="field span-all">
       <label for="auto-delivery">Товари для автовидачі (необов'язково)</label>
       <textarea id="auto-delivery" name="auto_delivery_items" placeholder="Один рядок — один товар"></textarea>
-      <p class="field-hint">
-        Якщо заповнено, FunPay видаватиме товари покупцям автоматично, згори донизу.
-        Вони зберігаються в локальній базі відкритим текстом.
-      </p>
+      <p class="field-hint">FunPay видаватиме їх покупцям автоматично, згори донизу.</p>
     </div>
 
     <div class="field span-all">
@@ -112,14 +99,12 @@
   </form>
 
   <p id="message" class="message" role="status" aria-live="polite"></p>
-</section>
+</details>
 
-<section class="panel">
-  <h2>Імпортувати мій лот з FunPay</h2>
-  <p class="muted">
-    Створює чернетку з твого вже опублікованого лота: тексти, ціну, наявність і поля категорії.
-    Зручно, щоб зробити схожий лот. Перед публікацією зміни назву — інакше бот не дасть створити дубль.
-  </p>
+<details class="panel panel-collapsible">
+  <summary><h2>Імпортувати мій лот з FunPay</h2>
+    <span class="summary-hint">щоб зробити схожий лот</span></summary>
+  <p class="field-hint">Перед публікацією зміни назву — дубль бот не створить.</p>
   <form id="import-form" class="form-grid">
     <div class="field">
       <label for="import-offer">Посилання на лот або його ID</label>
@@ -139,7 +124,7 @@
     </div>
   </form>
   <p id="import-message" class="message" role="status"></p>
-</section>
+</details>
 
 <section class="panel">
   <h2>Збережені чернетки</h2>
@@ -381,6 +366,7 @@
     cancelButton.hidden = false;
     setFormBusy(false);
     setMessage(message, `Редагуємо чернетку №${draft.id}.`);
+    document.getElementById("draft-form-box").open = true;
     form.scrollIntoView({ behavior: "smooth", block: "start" });
     titleInput.focus({ preventScroll: true });
   }
@@ -696,11 +682,23 @@
         )
       : null;
 
+    const description = el("p", { className: "description clamp" }, draft.description);
+    // Short descriptions need no toggle; long ones open on demand.
+    const longText = draft.description.split("\n").length > 3 || draft.description.length > 260;
+    const toggle = longText ? el("button", { type: "button", className: "clamp-toggle" }, "Показати повністю") : null;
+    if (toggle) {
+      toggle.addEventListener("click", () => {
+        const open = description.classList.toggle("is-open");
+        toggle.textContent = open ? "Згорнути" : "Показати повністю";
+      });
+    }
+
     return el(
       "article",
       { className: "item-card" },
       el("h3", {}, draft.title),
-      el("p", { className: "description" }, draft.description),
+      description,
+      toggle,
       el(
         "p",
         { className: "meta" },
@@ -737,6 +735,9 @@
     });
 
     resultsCount.textContent = `Показано ${filtered.length} із ${draftsCache.length} чернеток`;
+
+    // Nothing saved yet: the form is what the page is for.
+    if (!draftsCache.length) document.getElementById("draft-form-box").open = true;
 
     if (!filtered.length) {
       draftList.textContent = draftsCache.length

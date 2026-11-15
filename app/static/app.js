@@ -64,12 +64,25 @@ function priceMultiplier() {
   return Number.isFinite(value) && value > 0 ? value : 1;
 }
 
+// "12345.6" -> "12 345.6" (narrow no-break spaces between thousands).
+function groupThousands(text) {
+  const [whole, fraction] = String(text).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, "\u202f");
+  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
+}
+
+// Whole numbers for counters: 27190 -> "27 190".
+function formatCount(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? groupThousands(String(Math.round(number))) : "—";
+}
+
 // Without an explicit currency the account currency is shown.
 function formatMoney(value, currency = "") {
   if (value === null || value === undefined || value === "") return "—";
   const amount = Number(value);
   if (!Number.isFinite(amount)) return "—";
-  return `${amount.toFixed(2)} ${currency || accountCurrency()}`.trim();
+  return `${groupThousands(amount.toFixed(2))} ${currency || accountCurrency()}`.trim();
 }
 
 // "(₽)" for price labels; empty while the currency is unknown.

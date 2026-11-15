@@ -46,6 +46,9 @@ def add_copy(db, source_id, offer_id, category_id, **fields):
 @pytest.fixture
 def env(api_session_factory, catalog, monkeypatch):
     monkeypatch.setattr(ow.publish_pacing, "try_exclusive_publish", ow.publish_pacing.try_exclusive_publish)
+    # Cooldowns are intentionally process-wide in production; isolate each
+    # test so one rate-limit scenario cannot affect later cases.
+    monkeypatch.setattr(ow, "_probe_pacer", ow._AdaptiveProbePacer())
     state = SimpleNamespace(deleted=[], notes=[], pool=[MarketOffer(offer_id=900, url="")],
                             delete_error=None, factory=api_session_factory, catalog=catalog,
                             logged_in=True)
@@ -76,6 +79,7 @@ def env(api_session_factory, catalog, monkeypatch):
 
     monkeypatch.setattr(ow, "_replacement_candidates", fake_candidates)
     monkeypatch.setattr(ow.competitor_copy, "copy_and_publish_source_offer", fake_copy)
+    monkeypatch.setattr(ow, "_replacement_is_available", lambda *args: True)
 
     def setup(mode="replace", auto_copy_enabled=True, in_queue=True, category_status="done"):
         with api_session_factory() as db:
@@ -266,6 +270,31 @@ def test_delete_failure_never_publishes_a_second_replacement(env):
     assert env.deleted == [1001]
 
 
+def test_unverified_replacement_keeps_old_lot(env, monkeypatch):
+    env.setup()
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"],
+                       original_gone_checks=1, original_state="suspect")
+    monkeypatch.setattr(ow, "_replacement_is_available", lambda *args: False)
+    env.make_due(pub)
+
+    result = env.run(FakeClient({70: [GONE]}))
+
+    stored = env.publication(pub)
+    assert result.replaced == 0
+    assert stored.replaced_by_offer_id == 7900
+    assert stored.replaced_at is None
+    assert env.deleted == []
+
+
+def test_replacement_must_be_active_before_old_offer_is_deleted():
+    own = SimpleNamespace(offer_id=9001, is_active=True)
+    client = SimpleNamespace(get_own_offers=lambda node_id: [own])
+    assert ow._replacement_is_available(client, 3486, 9001)
+    own.is_active = False
+    assert not ow._replacement_is_available(client, 3486, 9001)
+
+
 def test_funpay_errors_never_count_as_gone(env):
     env.setup()
     with env.factory() as db:
@@ -302,7 +331,10 @@ def test_mass_disappearance_is_treated_as_funpay_failure(env):
     assert any("збій FunPay" in note for note in env.notes)
 
 
-def test_rate_limit_stops_the_pass(env):
+def test_rate_limit_stops_the_pass(env, monkeypatch):
+    # Exercise deterministic sequential order: the production path allows
+    # bounded parallel reads, so requests already in flight may finish.
+    monkeypatch.setattr(ow.settings, "ORIGINAL_WATCH_MAX_CONCURRENCY", 1)
     env.setup()
     with env.factory() as db:
         for i in range(3):
@@ -310,6 +342,63 @@ def test_rate_limit_stops_the_pass(env):
     client = FakeClient({70: [ALIVE], 71: [(429, "slow down")], 72: [ALIVE]})
     result = env.run(client)
     assert result.rate_limited and client.probed == [70, 71]
+
+
+def test_probe_pool_is_bounded_and_parallel(env, monkeypatch):
+    import threading
+    import time
+
+    active = 0
+    maximum_active = 0
+    lock = threading.Lock()
+
+    class Pacer:
+        def wait_turn(self, sleep):
+            return None
+
+        def record_success(self):
+            return None
+
+        def record_rate_limit(self):
+            return None
+
+    monkeypatch.setattr(ow, "_probe_pacer", Pacer())
+
+    class ConcurrentClient:
+        def probe_offer(self, offer_id):
+            nonlocal active, maximum_active
+            with lock:
+                active += 1
+                maximum_active = max(maximum_active, active)
+            time.sleep(0.02)
+            with lock:
+                active -= 1
+            return ALIVE
+
+    items = [
+        (SimpleNamespace(id=index), SimpleNamespace(source_offer_id=index))
+        for index in range(8)
+    ]
+    outcomes, rate_limited = ow._classify_due_items(
+        ConcurrentClient(), items, concurrency=3, sleep=lambda _delay: None
+    )
+
+    assert len(outcomes) == 8 and not rate_limited
+    assert 1 < maximum_active <= 3
+
+
+def test_adaptive_pacer_ramps_and_cools_down():
+    pacer = ow._AdaptiveProbePacer()
+    initial_interval = pacer._interval
+    for _ in range(50):
+        pacer.record_success()
+    assert pacer._interval < initial_interval
+
+    after_success_interval = pacer._interval
+    pacer.record_rate_limit()
+    assert pacer._interval == min(pacer._maximum_interval, after_success_interval * 2)
+    with pytest.raises(ow.RateLimited):
+        pacer.wait_turn(lambda _delay: None)
 
 
 def test_replacements_per_pass_are_capped(env):

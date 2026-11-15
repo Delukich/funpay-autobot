@@ -9,11 +9,12 @@
   <body>
     {% set nav_items = [
       ("/", "home", "Огляд"),
-      ("/products", "products", "Товари"),
-      ("/drafts", "drafts", "Чернетки"),
-      ("/publications", "publications", "Публікації"),
-      ("/market", "market", "Ринок"),
+      ("/originals", "originals", "Знайти оригінал"),
       ("/auto-copy", "auto-copy", "Автокопіювання"),
+      ("/market", "market", "Ринок"),
+      ("/publications", "publications", "Публікації"),
+      ("/drafts", "drafts", "Чернетки"),
+      ("/products", "products", "Товари"),
       ("/settings", "settings", "Налаштування"),
     ] %}
     <aside class="app-sidebar">
@@ -23,14 +24,13 @@
         <a href="{{ href }}"{% if key == active_page %} aria-current="page"{% endif %}>{{ label }}</a>
         {% endfor %}
       </nav>
-      <div class="app-sidebar-footer">Версія {{ app_version }}</div>
     </aside>
 
     <main class="app-main">
       <p id="session-banner" class="notice session-banner" role="alert" hidden></p>
       <header class="page-header">
         <div>
-          <p class="eyebrow">{% block eyebrow %}{% endblock %}</p>
+          {% if self.eyebrow() %}<p class="eyebrow">{% block eyebrow %}{% endblock %}</p>{% endif %}
           <h1>{{ self.title() }}</h1>
           {% block lead %}{% endblock %}
         </div>

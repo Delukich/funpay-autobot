@@ -23,11 +23,13 @@ Safeguards (deleting live offers is not reversible):
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -44,13 +46,13 @@ logger = logging.getLogger(__name__)
 
 MODES = ("off", "notify", "replace")
 GONE_CONFIRMATIONS = 2
-RECHECK_AFTER_GONE = timedelta(minutes=10)
+RECHECK_AFTER_GONE = timedelta(minutes=2)
 UNKNOWN_RETRY = timedelta(minutes=10)
-MAX_PER_PASS = 10
+MAX_PER_PASS = 100
 MAX_REPLACEMENTS_PER_PASS = 2
-PAUSE_BETWEEN_CHECKS = 3.0
 MASS_GONE_MIN = 4
 MASS_GONE_SHARE = 0.5
+_WATCH_LOCK_KEY = (1179791711, 1)
 
 ALIVE, SUSPECT, GONE = "alive", "suspect", "gone"
 _NOT_FOUND_MARKERS = (
@@ -61,6 +63,60 @@ _NOT_FOUND_MARKERS = (
 
 Notify = Callable[[str], None]
 _pass_lock = threading.Lock()
+
+
+class _AdaptiveProbePacer:
+    """Starts cautiously, ramps read traffic up, and backs off after HTTP 429."""
+
+    def __init__(self):
+        maximum = max(0.1, float(settings.ORIGINAL_WATCH_MAX_REQUESTS_PER_SECOND))
+        initial = min(maximum, max(0.1, float(settings.ORIGINAL_WATCH_INITIAL_REQUESTS_PER_SECOND)))
+        self._minimum_interval = 1.0 / maximum
+        self._interval = 1.0 / initial
+        self._maximum_interval = 10.0
+        self._next_request_at = 0.0
+        self._successes = 0
+        self._cooldown_until = 0.0
+        self._cooldown_event = threading.Event()
+        self._lock = threading.Lock()
+
+    def wait_turn(self, sleep: Callable[[float], None]) -> None:
+        with self._lock:
+            now = time.monotonic()
+            if self._cooldown_until > now:
+                raise RateLimited()
+            if self._cooldown_until:
+                self._cooldown_until = 0.0
+                self._cooldown_event.clear()
+            scheduled = max(now, self._next_request_at)
+            self._next_request_at = scheduled + self._interval
+            delay = scheduled - now
+        if delay > 0:
+            if sleep is time.sleep:
+                if self._cooldown_event.wait(delay):
+                    raise RateLimited()
+            else:
+                sleep(delay)
+                with self._lock:
+                    if self._cooldown_until > time.monotonic():
+                        raise RateLimited()
+
+    def record_success(self) -> None:
+        with self._lock:
+            self._successes += 1
+            if self._successes >= 50:
+                self._interval = max(self._minimum_interval, self._interval - 0.05)
+                self._successes = 0
+
+    def record_rate_limit(self) -> None:
+        with self._lock:
+            self._interval = min(self._maximum_interval, self._interval * 2)
+            self._successes = 0
+            self._cooldown_until = max(self._cooldown_until, time.monotonic() + 15 * 60)
+            self._cooldown_event.set()
+
+
+_probe_pacer = _AdaptiveProbePacer()
 
 
 class RateLimited(Exception):
@@ -95,8 +151,46 @@ def classify(client: FunPayClient, offer_id: int) -> str:
     return "unknown"
 
 
-def check_interval() -> timedelta:
-    return timedelta(minutes=max(5, settings.ORIGINAL_CHECK_INTERVAL_MINUTES))
+def check_interval(publication_id: int | None = None) -> timedelta:
+    """Configured check cadence with stable per-publication staggering."""
+    interval = timedelta(minutes=max(5, settings.ORIGINAL_CHECK_INTERVAL_MINUTES))
+    if publication_id is None:
+        return interval
+    jitter_window = interval.total_seconds() * 0.1
+    # Stable jitter avoids synchronized bursts after restarts without storing
+    # another timestamp or changing the overall cadence materially.
+    fraction = ((publication_id * 2654435761) % 1000) / 1000
+    return interval + timedelta(seconds=jitter_window * fraction)
+
+
+@contextmanager
+def _distributed_pass_lock(db: Session):
+    """Prevent duplicate watch loops in multiple Uvicorn worker processes."""
+    bind = db.get_bind()
+    if bind.dialect.name != "postgresql":
+        yield True
+        return
+
+    connection = bind.connect()
+    acquired = False
+    try:
+        acquired = bool(connection.execute(
+            select(func.pg_try_advisory_lock(*_WATCH_LOCK_KEY))
+        ).scalar_one())
+        yield acquired
+    finally:
+        if acquired:
+            try:
+                unlocked = connection.execute(
+                    select(func.pg_advisory_unlock(*_WATCH_LOCK_KEY))
+                ).scalar_one()
+                if not unlocked:
+                    connection.invalidate()
+            except Exception:
+                # Closing an invalidated PostgreSQL connection releases its
+                # session lock even when explicit unlock fails.
+                connection.invalidate()
+        connection.close()
 
 
 def get_mode(db: Session) -> str:
@@ -125,8 +219,9 @@ def watched(db: Session):
     )
 
 
-def due_items(db: Session, limit: int = MAX_PER_PASS) -> list[tuple[Publication, ListingDraft]]:
+def due_items(db: Session, limit: int | None = None) -> list[tuple[Publication, ListingDraft]]:
     now = _now()
+    limit = max(1, min(1000, int(limit or settings.ORIGINAL_WATCH_BATCH_SIZE)))
     rows = db.execute(
         watched(db)
         .where(or_(Publication.original_next_check_at.is_(None), Publication.original_next_check_at <= now))
@@ -243,6 +338,12 @@ def _try_replace(
         if reason:
             return reason
 
+    if not _replacement_is_available(
+        client, publication.funpay_node_id, publication.replaced_by_offer_id
+    ):
+        return (f"новий лот #{publication.replaced_by_offer_id} ще не вдалося підтвердити "
+                "як доступний та активний; старий лот залишено")
+
     with publish_pacing.try_exclusive_publish() as acquired:
         if not acquired:
             return (f"новий лот #{publication.replaced_by_offer_id} опубліковано; "
@@ -268,12 +369,81 @@ def _try_replace(
     return None
 
 
+def _replacement_is_available(client: FunPayClient, node_id: int, offer_id: int) -> bool:
+    """Require the linked replacement to remain visible and active before deletion."""
+    try:
+        offer = next(
+            (item for item in client.get_own_offers(node_id) if item.offer_id == offer_id),
+            None,
+        )
+    except Exception:
+        logger.warning("Could not verify replacement offer %s before deleting old offer", offer_id)
+        return False
+    return offer is not None and offer.is_active
+
+
+def _classify_paced(client: FunPayClient, offer_id: int) -> str:
+    try:
+        state = classify(client, offer_id)
+    except RateLimited:
+        _probe_pacer.record_rate_limit()
+        raise
+    if state in (ALIVE, GONE):
+        _probe_pacer.record_success()
+    return state
+
+
+def _classify_due_items(client, items, concurrency: int, sleep):
+    """Check a batch concurrently, with bounded workers and global request pacing."""
+    outcomes_by_index: dict[int, tuple[Publication, ListingDraft, str]] = {}
+    rate_limited = False
+    concurrency = max(1, concurrency)
+    with ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="original-watch") as pool:
+        for offset in range(0, len(items), concurrency):
+            batch = items[offset:offset + concurrency]
+            futures = {}
+            batch_limited = False
+            for index, (_publication, draft) in enumerate(batch):
+                try:
+                    _probe_pacer.wait_turn(sleep)
+                except RateLimited:
+                    batch_limited = True
+                    break
+                absolute_index = offset + index
+                futures[pool.submit(_classify_paced, client, draft.source_offer_id)] = absolute_index
+                # If a request just hit 429, do not enqueue more work. At most
+                # one additional request can race with this completion check.
+                completed = [future for future in futures if future.done()]
+                for future in completed:
+                    pos = futures.pop(future)
+                    p, d = items[pos]
+                    try:
+                        outcomes_by_index[pos] = (p, d, future.result())
+                    except RateLimited:
+                        batch_limited = True
+                if batch_limited:
+                    break
+            for future in as_completed(futures):
+                absolute_index = futures[future]
+                publication, draft = items[absolute_index]
+                try:
+                    state = future.result()
+                except RateLimited:
+                    batch_limited = True
+                    continue
+                outcomes_by_index[absolute_index] = (publication, draft, state)
+            if batch_limited:
+                rate_limited = True
+                break
+    return [outcomes_by_index[index] for index in sorted(outcomes_by_index)], rate_limited
+
+
 def run_pass(
     db: Session,
     client: FunPayClient,
     notify: Notify | None = None,
     *,
-    limit: int = MAX_PER_PASS,
+    limit: int | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> WatchResult:
     """One pass over the originals that are due. Only one pass runs at a time."""
@@ -282,7 +452,12 @@ def run_pass(
         busy.notes.append("перевірка вже виконується")
         return busy
     try:
-        return _run_pass(db, client, notify, limit=limit, sleep=sleep)
+        with _distributed_pass_lock(db) as acquired:
+            if not acquired:
+                busy = WatchResult()
+                busy.notes.append("перевірка вже виконується в іншому процесі")
+                return busy
+            return _run_pass(db, client, notify, limit=limit, sleep=sleep)
     finally:
         _pass_lock.release()
 
@@ -292,7 +467,7 @@ def _run_pass(
     client: FunPayClient,
     notify: Notify | None,
     *,
-    limit: int,
+    limit: int | None,
     sleep: Callable[[float], None],
 ) -> WatchResult:
     result = WatchResult()
@@ -302,16 +477,14 @@ def _run_pass(
         return result
 
     items = due_items(db, limit)
-    outcomes: list[tuple[Publication, ListingDraft, str]] = []
-    for index, (publication, draft) in enumerate(items):
-        if index:
-            sleep(PAUSE_BETWEEN_CHECKS)
-        try:
-            outcomes.append((publication, draft, classify(client, draft.source_offer_id)))
-        except RateLimited:
-            result.rate_limited = True
-            result.notes.append("FunPay відповів 429 — перевірку призупинено")
-            break
+    outcomes, result.rate_limited = _classify_due_items(
+        client,
+        items,
+        concurrency=max(1, min(16, int(settings.ORIGINAL_WATCH_MAX_CONCURRENCY))),
+        sleep=sleep,
+    )
+    if result.rate_limited:
+        result.notes.append("FunPay відповів 429 — перевірку призупинено")
     result.checked = len(outcomes)
 
     # A batch where most originals "vanish" at once points at FunPay itself.
@@ -340,7 +513,7 @@ def _run_pass(
             result.alive += 1
             publication.original_state = ALIVE
             publication.original_gone_checks = 0
-            publication.original_next_check_at = now + check_interval()
+            publication.original_next_check_at = now + check_interval(publication.id)
         elif state == "unknown":
             result.unknown += 1
             publication.original_next_check_at = now + UNKNOWN_RETRY
@@ -354,14 +527,15 @@ def _run_pass(
                 result.gone += 1
                 first_time = publication.original_state != GONE
                 publication.original_state = GONE
-                publication.original_next_check_at = now + check_interval()
+                publication.original_next_check_at = now + check_interval(publication.id)
                 db.commit()
                 if first_time and notify:
                     notify(
                         f"⚠️ Оригінал #{draft.source_offer_id} зник з FunPay: твій {_label(publication, draft)} "
                         + ("буде замінено." if mode == "replace" else "потребує уваги.")
                     )
-                if mode == "replace" and result.replaced < MAX_REPLACEMENTS_PER_PASS:
+                if mode == "replace" and not result.rate_limited \
+                        and result.replaced < MAX_REPLACEMENTS_PER_PASS:
                     reason = _try_replace(db, client, publication, draft, notify)
                     if reason is None:
                         result.replaced += 1
@@ -370,6 +544,10 @@ def _run_pass(
                         if first_time and notify:
                             notify(f"ℹ️ {_label(publication, draft)} не замінено: {reason}.")
                         publication.original_next_check_at = now + UNKNOWN_RETRY
+                elif mode == "replace" and result.rate_limited:
+                    # A confirmed disappearance still needs replacement, but
+                    # do not start a publish while FunPay is rate limiting.
+                    publication.original_next_check_at = now + UNKNOWN_RETRY
         db.commit()
     return result
 

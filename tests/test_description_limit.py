@@ -39,7 +39,7 @@ def test_windows_line_endings_are_counted():
 
 
 def test_ai_is_told_about_the_line_limit():
-    assert "at most 25 lines" in ai_prompts.bilingual_prompt("Лот", "Опис", None)
+    assert "at most 30 lines" in ai_prompts.bilingual_prompt("Лот", "Опис", None)
 
 
 def test_field_errors_are_not_mistaken_for_the_category_limit():

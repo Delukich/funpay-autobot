@@ -1,25 +1,18 @@
 {% extends "base.html" %}
 
 {% block title %}Публікації{% endblock %}
-{% block eyebrow %}Черга і твої лоти{% endblock %}
-{% block lead %}
-<p class="lead">
-  Готова чернетка ставиться в чергу, і застосунок сам створює лот на FunPay.
-  Тут же видно всі опубліковані лоти (зокрема з автокопіювання): їх можна змінити або видалити.
-</p>
-{% endblock %}
 
 {% block content %}
 {% if not worker_enabled %}
 <p class="notice">
-  Фонова публікація черги вимкнена: нові завдання чекатимуть, поки її не ввімкнути
-  (<code>PUBLICATION_WORKER_ENABLED=true</code> у .env і перезапуск застосунку).
-  Автокопіювання від цього не залежить — воно вмикається на своїй сторінці.
+  Фонова публікація черги вимкнена — нові завдання чекатимуть
+  (<code>PUBLICATION_WORKER_ENABLED=true</code> у .env). На автокопіювання це не впливає.
 </p>
 {% endif %}
 
-<section class="panel">
-  <h2>Нове завдання</h2>
+<details class="panel panel-collapsible">
+  <summary><h2>Нове завдання</h2>
+    <span class="summary-hint">опублікувати готову чернетку</span></summary>
 
   <form id="publication-form" class="form-grid">
     <div class="field">
@@ -40,7 +33,7 @@
     <div class="field">
       <label for="scheduled-at">Час публікації</label>
       <input id="scheduled-at" type="datetime-local" />
-      <p class="field-hint">Необов'язково: порожньо — якнайшвидше.</p>
+      <p class="field-hint">Порожньо — якнайшвидше.</p>
     </div>
 
     <label class="check span-all" for="make-active">
@@ -54,7 +47,7 @@
   </form>
 
   <p id="form-message" class="message" role="status"></p>
-</section>
+</details>
 
 <section id="manual-panel" class="panel" hidden>
   <h2 id="manual-heading">Ручне розміщення</h2>
@@ -197,7 +190,7 @@
   };
 
   function resultCell(publication) {
-    const cell = el("td");
+    const cell = el("td", { className: "col-result" });
 
     if (publication.funpay_offer_id) {
       cell.append(
@@ -311,7 +304,7 @@
       actions.append(edit, remove);
     }
 
-    return el("td", {}, actions.childNodes.length ? actions : "—");
+    return el("td", { className: "col-actions" }, actions.childNodes.length ? actions : "—");
   }
 
   function copyRow(label, value) {
@@ -461,7 +454,7 @@
       "tr",
       {},
       el("td", {}, String(publication.id)),
-      el("td", {}, draft ? draft.title : `Чернетка #${publication.draft_id}`),
+      el("td", { className: "col-title" }, draft ? draft.title : `Чернетка #${publication.draft_id}`),
       el("td", {}, el("span", { className: statusClass }, statusText)),
       el("td", { className: "nowrap" }, formatDate(publication.scheduled_at)),
       el("td", { className: "nowrap" }, formatDate(publication.created_at)),

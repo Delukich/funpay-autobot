@@ -34,8 +34,9 @@ def existing_form(offer_id=80951666, auto_delivery=False):
 
 
 class FakeClient:
-    def __init__(self, offers_after=(), form=None, save_result=None):
+    def __init__(self, offers_after=(), form=None, save_result=None, offer_lists=None):
         self.offers_after = list(offers_after)
+        self.offer_lists = [list(items) for items in offer_lists] if offer_lists is not None else None
         self.form = form or existing_form()
         self.save_result = save_result or OfferSaveResult(True, None, [])
         self.saved = None
@@ -56,7 +57,12 @@ class FakeClient:
 
     def get_own_offers(self, node_id):
         self.requested_nodes.append(node_id)
+        if self.offer_lists is not None:
+            return self.offer_lists.pop(0) if self.offer_lists else []
         return self.offers_after
+
+    def probe_offer(self, offer_id):
+        return 404, "<title>Offer not found / FunPay</title>"
 
 
 def test_update_offer_changes_and_verifies():
@@ -96,7 +102,7 @@ def test_form_of_another_offer_is_rejected():
 
 
 def test_delete_offer_sends_deleted_flag_and_verifies():
-    client = FakeClient(offers_after=[])
+    client = FakeClient(offer_lists=[[own(80951666)], []])
 
     delete_offer(client, 44, 80951666)
 
@@ -105,10 +111,18 @@ def test_delete_offer_sends_deleted_flag_and_verifies():
 
 
 def test_delete_offer_that_is_still_listed_fails():
-    client = FakeClient(offers_after=[own(80951666)])
+    client = FakeClient(offer_lists=[[own(80951666)], [own(80951666)]])
 
     with pytest.raises(PermanentPublishError, match="досі є"):
         delete_offer(client, 44, 80951666)
+
+
+def test_delete_offer_is_idempotent_when_funpay_confirms_it_is_already_gone():
+    client = FakeClient(offer_lists=[[]])
+
+    delete_offer(client, 44, 80951666)
+
+    assert client.saved is None
 
 
 @pytest.fixture

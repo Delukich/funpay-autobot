@@ -78,3 +78,12 @@ def test_original_details_api(client, monkeypatch):
     detail.offer_id = 1  # FunPay redirected: the original is gone
     gone = client.get("/api/originals/70515386").json()
     assert gone["available"] is False
+
+
+def test_find_original_has_its_own_page(client):
+    page = client.get("/originals")
+    assert page.status_code == 200
+    assert 'id="original-query"' in page.text and "/api/originals/search" in page.text
+    # The menu links to it; the overview no longer carries the search form.
+    assert 'href="/originals"' in page.text
+    assert 'id="original-query"' not in client.get("/").text

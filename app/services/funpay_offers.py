@@ -137,6 +137,20 @@ def delete_offer(client: FunPayClient, node_id: int, offer_id: int) -> None:
     """Delete an own offer and verify it disappeared."""
 
     with funpay_errors():
+        # Make replacement retries idempotent: a crash or lost response after
+        # deletion must not turn an already deleted old offer into a hard error.
+        existing = _find(client, node_id, offer_id)
+        if existing is None:
+            status, body = client.probe_offer(offer_id)
+            if status == 404 and any(
+                marker in body[:3000].casefold()
+                for marker in ("пропозицію не знайдено", "предложение не найдено", "offer not found")
+            ):
+                return
+            raise PermanentPublishError(
+                f"Не вдалося підтвердити, що старий лот #{offer_id} видалений; "
+                "заміна залишена незавершеною."
+            )
         form = _load_form(client, node_id, offer_id)
         result = client.save_offer(form, {"deleted": "1"}, node_id=node_id)
         if not result.done:

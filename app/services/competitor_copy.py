@@ -20,9 +20,12 @@ from app.services.market import SPECIAL_FORM_FIELDS, cached_page_and_form
 from app.services.pricing import seller_price_for
 from app.services.drafts import fit_description, get_readiness_errors
 from app.services.funpay_publisher import (
+    DESCRIPTION_RETRY_READY_MARKER,
+    DESCRIPTION_RETRY_MARKER,
     UNCERTAIN_PUBLISH_MARKER,
     PublishRequest,
     build_offer_values,
+    is_english_description_rejection,
     publish_offer,
 )
 from app.services.ai_text import AITextError, rewrite_listing_bilingual
@@ -293,6 +296,52 @@ def _copy_and_publish_source_offer_locked(
                     "url": existing.external_url, "status": existing.status, "reused": True}
         if existing.status != "failed":
             raise ServiceError("Для цього вихідного лота вже виконується публікація.", 409)
+        if (existing.error_message or "").startswith(DESCRIPTION_RETRY_READY_MARKER):
+            # AI has already repaired the text. Resume that exact draft only
+            # when the normal pacing guard permits another save.
+            publish_pacing.ensure_allowed(db)
+            stored = db.get(ListingDraft, existing.draft_id)
+            if stored is None:
+                raise ServiceError("Чернетку виправленого оголошення не знайдено.", 404)
+            stored.description = fit_description(stored.description)
+            stored.description_en = fit_description(stored.description_en)
+            previous_error = existing.error_message
+            existing.status = "processing"
+            existing.error_message = f"{DESCRIPTION_RETRY_MARKER} {previous_error}"[:4000]
+            existing.attempts = max(existing.attempts, 2)
+            db.commit()
+            from app.jobs.publication_worker import _process_one
+
+            def persist_resumed_snapshot(offers):
+                tracked = db.get(Publication, existing.id)
+                tracked.source_offer_snapshot = [offer.offer_id for offer in offers]
+                db.commit()
+
+            _process_one(
+                db, existing.id,
+                lambda item: publish_offer(client, item, before_save=persist_resumed_snapshot),
+                1, 0,
+            )
+            db.refresh(existing)
+            if existing.status != "published":
+                if not (existing.error_message or "").startswith(UNCERTAIN_PUBLISH_MARKER):
+                    existing.error_message = f"{DESCRIPTION_RETRY_MARKER} {existing.error_message or previous_error}"[:4000]
+                    db.commit()
+                raise ServiceError(existing.error_message or "FunPay не зміг опублікувати виправлений текст.", 502)
+            return {"publication_id": existing.id, "offer_id": existing.funpay_offer_id,
+                    "url": existing.external_url, "status": existing.status, "reused": True}
+        if existing.error_message and (
+            existing.error_message.startswith(DESCRIPTION_RETRY_MARKER)
+            or is_english_description_rejection(existing.error_message)
+        ):
+            if not existing.error_message.startswith(DESCRIPTION_RETRY_MARKER):
+                existing.error_message = f"{DESCRIPTION_RETRY_MARKER} {existing.error_message}"[:4000]
+                db.commit()
+            raise ServiceError(
+                "FunPay відхилив англійський детальний опис. Той самий текст повторно не надсилався; "
+                "перевір і відредагуй англійський опис перед новою публікацією.",
+                422,
+            )
         if not (existing.error_message or "").startswith(UNCERTAIN_PUBLISH_MARKER):
             # This retry may create a new offer; an uncertain one only reconciles.
             publish_pacing.ensure_allowed(db)
@@ -449,14 +498,76 @@ def _copy_and_publish_source_offer_locked(
         tracked.source_offer_snapshot = [offer.offer_id for offer in offers]
         db.commit()
 
-    _process_one(
-        db,
-        publication.id,
-        lambda item: publish_offer(client, item, before_save=persist_pre_save_snapshot),
-        1,
-        0,
-    )
+    def run_publish_attempt():
+        _process_one(
+            db,
+            publication.id,
+            lambda item: publish_offer(client, item, before_save=persist_pre_save_snapshot),
+            1,
+            0,
+        )
+
+    run_publish_attempt()
     db.refresh(publication)
+    if (
+        publication.status != "published"
+        and publication.attempts == 1
+        and reviewed is None
+        and is_english_description_rejection(publication.error_message)
+    ):
+        refusal_reason = publication.error_message or "FunPay відхилив англійський детальний опис."
+        # Persist the one-repair budget before asking AI; a crash cannot cause
+        # the same rejected content to be submitted indefinitely.
+        publication.attempts = 2
+        publication.error_message = f"{DESCRIPTION_RETRY_MARKER} {refusal_reason}"[:4000]
+        db.commit()
+        try:
+            repaired = rewrite_listing_bilingual(
+                source.market.title,
+                description,
+                factual_data,
+                deadline=time.monotonic() + settings.AI_TOTAL_TIMEOUT_SECONDS,
+                refusal_reason=refusal_reason,
+            )
+        except AITextError as exc:
+            publication = db.get(Publication, publication.id)
+            publication.error_message = (
+                f"{DESCRIPTION_RETRY_MARKER} {refusal_reason} Повторна генерація не вдалася: {exc}"
+            )[:4000]
+            db.commit()
+            raise AIGenerationError(str(exc), 502) from exc
+
+        draft.title = repaired["ru"]["title"]
+        draft.description = fit_description(repaired["ru"]["description"])
+        draft.title_en = repaired["en"]["title"]
+        draft.description_en = fit_description(repaired["en"]["description"])
+        repair_errors = get_readiness_errors(db, draft)
+        if repair_errors:
+            publication = db.get(Publication, publication.id)
+            publication.error_message = (
+                f"{DESCRIPTION_RETRY_MARKER} {refusal_reason} Виправлений AI-текст не пройшов перевірку: "
+                + " ".join(repair_errors)
+            )[:4000]
+            db.commit()
+            raise ServiceError(publication.error_message, 422)
+
+        publication = db.get(Publication, publication.id)
+        publication.status = "failed"
+        publication.error_message = f"{DESCRIPTION_RETRY_READY_MARKER} {refusal_reason}"[:4000]
+        db.commit()
+        # A repair is not permission to bypass the regular anti-spam pause.
+        publish_pacing.ensure_allowed(db)
+        publication.error_message = f"{DESCRIPTION_RETRY_MARKER} {refusal_reason}"[:4000]
+        publication.status = "processing"
+        db.commit()
+        run_publish_attempt()
+        db.refresh(publication)
+        if publication.status != "published":
+            final_error = publication.error_message or "FunPay повторно відхилив опис."
+            if not final_error.startswith(UNCERTAIN_PUBLISH_MARKER):
+                publication.error_message = f"{DESCRIPTION_RETRY_MARKER} {final_error}"[:4000]
+                db.commit()
+
     if publication.status != "published":
         raise ServiceError(publication.error_message or "FunPay не зміг опублікувати лот.", 502)
     return {"publication_id": publication.id, "offer_id": publication.funpay_offer_id,

@@ -72,3 +72,17 @@ def test_invalid_inputs():
     assert pricing._amount("10 834.41") == Decimal("10834.41")
     assert pricing._amount("5") == Decimal("5")
     assert pricing._amount("—") is None
+
+
+def test_placeholder_currency_never_replaces_the_account_currency(api_session_factory):
+    from app.db.models import AppSettings
+    from app.services.app_settings import funpay_currency, remember_funpay_currency
+
+    with api_session_factory() as db:
+        remember_funpay_currency(db, "₽")
+        remember_funpay_currency(db, "¤")  # FunPay's "no session" placeholder
+        assert funpay_currency(db) == "₽"
+
+        db.get(AppSettings, 1).funpay_currency = "¤"  # saved by an older version
+        db.commit()
+        assert funpay_currency(db) is None

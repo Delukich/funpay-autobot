@@ -28,7 +28,8 @@ async def original_watch_loop() -> None:
     if not settings.FUNPAY_GOLDEN_KEY:
         logger.warning("FUNPAY_GOLDEN_KEY is not set: the original watch is not started.")
         return
-    tick = max(30, settings.ORIGINAL_WATCH_TICK_SECONDS)
+    tick = max(1, settings.ORIGINAL_WATCH_TICK_SECONDS)
+    batch_size = max(1, min(1000, settings.ORIGINAL_WATCH_BATCH_SIZE))
     logger.info("Original watch loop started (idle until a mode is chosen in Settings).")
     while True:
         pause = tick
@@ -44,6 +45,10 @@ async def original_watch_loop() -> None:
                     )
                 if result.rate_limited:
                     pause = RATE_LIMIT_PAUSE_SECONDS
+                elif result.checked >= batch_size:
+                    # A full batch means the due queue may still have work.
+                    # Continue promptly; per-request pacing remains enforced.
+                    pause = 0.1
         except asyncio.CancelledError:
             raise
         except Exception:

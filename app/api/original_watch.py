@@ -114,7 +114,7 @@ def set_mode(data: ModeUpdate, db: Session = Depends(get_db)):
 
 @router.post("/run", response_model=RunResult)
 def run_now(db: Session = Depends(get_db)):
-    """One pass right now (at most 10 originals; replaces copies in "replace" mode)."""
+    """One bounded pass now; replaces copies in "replace" mode."""
     with funpay_client() as client:
         result = original_watch.run_pass(db, client, notify)
     return RunResult(**asdict(result))
