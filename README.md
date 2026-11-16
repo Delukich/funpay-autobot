@@ -1,185 +1,198 @@
 # FunPay AutoBot
 
-Локальний вебзастосунок для продавця на [FunPay](https://funpay.com): каталог товарів, підготовка оголошень і черга, яка публікує їх на FunPay як лоти.
+[![CI](https://github.com/Delukich/funpay-autobot/actions/workflows/ci.yml/badge.svg)](https://github.com/Delukich/funpay-autobot/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.13-blue)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688)
+![License](https://img.shields.io/badge/license-MIT-green)
 
-## Можливості
+**A self-hosted automation tool for sellers on [FunPay](https://funpay.com), a marketplace for game accounts, items and services.**
+It watches competitors' listings, copies the best ones into your own shop with freshly AI-written texts, prices them correctly after the marketplace fee, publishes them at a safe pace, and replaces them automatically when the original disappears. Everything is controlled from a web panel or a Telegram bot.
 
-- **Огляд.** Баланс, рейтинг і відгуки, стан твоїх лотів (активні, неактивні, зниклі з FunPay), черга публікації, продажі за 14 днів (графік), категорії з найбільшими продажами й останні замовлення.
-- **Товари.** Назва, опис, собівартість, ціна, валюта, активність, категорія FunPay за замовчуванням. Розрахунок комісії та прибутку з налаштовуваною комісією платформи.
-- **Каталог FunPay.** Синхронізація ігор і їхніх підкатегорій із головної сторінки FunPay (ієрархія «гра → підкатегорія», регіональні варіанти гри як окремі ігри). Зниклі з FunPay категорії позначаються недоступними, а не видаляються.
-- **Ринок.** Аналіз лотів інших продавців в обраній категорії (категорію можна зберегти за замовчуванням): ціни (мінімум, квартилі, медіана), частка продавців онлайн і з автовидачею, найсильніші лоти (рейтинг × відгуки, онлайн, автовидача; не більше 2 лотів від одного продавця; рекламні лоти не враховуються), параметри категорії й часті слова в назвах. Фільтр лотів: рейтинг і кількість відгуків «від – до», ціна «від – до», лише продавці онлайн, лише з автовидачею, без оренди та чорний список продавців (нік, ID або посилання на профіль); застосунок показує, скільки лотів відсіяла кожна умова. Категорію й фільтр можна зберегти за замовчуванням. На основі аналізу застосунок складає лот для **твого** товару: назву й опис із твоїх даних і параметрів, ціну за схожими лотами (параметри в межах ±30%) і поля FunPay — і може одразу поставити його в чергу публікації. Чужі тексти не копіюються.
-- **Копіювання лотів конкурентів.** Кнопка на сторінці «Ринок» створює твій лот на основі лота конкурента: AI пише новий текст російською та англійською (факти й умови зберігаються, нових обіцянок не додається, емоджі підбираються під зміст), параметри категорії переносяться лише підтверджені, ціна — як у конкурента. Фото оригіналу (до 10, лише з доменів FunPay) завантажуються у твій акаунт і додаються до копії; товари автовидачі не копіюються.
-- **Автокопіювання.** Черга категорій, у кожної — скільки копій опублікувати, критерії відбору лотів конкурентів (рейтинг, відгуки, ціна, онлайн, автовидача, оренда, чорний список) і порядок вибору (найсильніші продавці, найдешевші, найбільше відгуків). Перегляд «Що буде скопійовано» показує конкретні лоти по черзі. Бот публікує по одному лоту, переходить до наступної категорії, коли ціль досягнута, FunPay не дає створювати лоти або копіювати нічого. Вмикається перемикачем на сторінці, без перезапуску.
-- **Антиспам.** Між будь-якими створеннями лотів — випадкова пауза (типово 30–120 с) і денний ліміт (типово 50 за 24 години); одночасно публікується лише один лот. На відповідь FunPay 429 автокопіювання робить паузу на 15 хвилин.
-- **Контроль оригіналів.** Застосунок періодично перевіряє, чи існує лот конкурента, з якого зроблена копія (`ORIGINAL_CHECK_INTERVAL_MINUTES`, типово раз на годину). «Зник» — лише коли FunPay двічі поспіль відповів 404 «пропозицію не знайдено»; збої FunPay за зникнення не рахуються, а якщо «зникла» більшість оригіналів одразу, нічого не змінюється. Режим вибирається в «Налаштуваннях»: нічого не робити, сповістити в Telegram або **замінити**: бот копіює новий лот конкурента з тієї ж категорії (за критеріями автокопіювання, якщо категорія там є, інакше — за фільтром «Ринку»), публікує його з паузами й денним лімітом і лише потім видаляє твій старий. Автокопіювання для цього вмикати не потрібно. Стан оригіналу й «Новий лот: #…» видно в «Публікаціях».
-- **Знайти оригінал** (на «Огляді»): за назвою проданого лота показує, з якого лота конкурента він скопійований.
-- **AI-тексти безкоштовно.** Ланцюжок провайдерів: Groq → Gemini → OpenRouter → локальна Ollama; провайдер без ключа пропускається, модель із вичерпаним лімітом — до його скидання. Один лот (RU + EN) — один запит.
-- **Шаблони** (розділ «Чернетки»). Заголовок і опис із підстановками `{name}`, `{description}`, `{price}`, `{currency}`, `{game}`, `{region}`, `{category}`, які заповнюються даними товару й категорії. Перегляд на прикладі будь-якого товару.
-- **Чернетки.** Створюються з товару або шаблону (назва, опис, ціна, категорія підставляються автоматично). Мають заголовок і опис російською/англійською, ціну, наявність, товари для автовидачі та додаткові поля категорії (сервер, клас тощо), які підтягуються з форми FunPay. Перед статусом «Готова» перевіряються обов'язкові дані.
-- **Публікації.** Черга завдань і фонова публікація: застосунок створює лот на FunPay (активний або неактивний), знаходить його серед твоїх лотів і зберігає ID. Повторні спроби лише для мережевих збоїв, захист від дублів, зрозумілі помилки.
-- **Ручний режим.** Застосунок готує тексти, ціну й поля з кнопками «Копіювати» та посиланням на форму FunPay; ти розміщуєш лот сам і вставляєш його ID або посилання, а застосунок перевіряє, що лот є серед твоїх лотів.
-- **Керування опублікованими лотами.** Перевірка стану всіх лотів на FunPay (активний, неактивний, не знайдено), зміна ціни, наявності й активності з перевіркою результату, видалення лота (після нього чернетку можна опублікувати знову).
-- **Моніторинг.** Фонова перевірка (за розкладом) твоїх лотів і продажів: сповіщення, якщо лот зник із FunPay, і про нові оплачені замовлення.
-- **Telegram.** Необов'язкові сповіщення про публікації, зниклі лоти й нові замовлення.
+> 🇺🇦 [Українська версія](README.uk.md) · The web interface is currently in Ukrainian.
 
-## Обмеження
+> **Disclaimer.** This is an independent hobby project, not affiliated with or endorsed by FunPay. FunPay has no public API for listings, so the app drives the website with your own session cookie. Use it only with your own account and check the marketplace rules before automating anything.
 
-- Публікуються лише категорії **лотів** (`/lots/...`). Ігрова валюта (`/chips/...`) на FunPay — це таблиця цін за серверами, а не окремий лот; вона поки не підтримується.
-- FunPay не позначає обов'язкові поля у формі лота. Якщо чогось бракує, завдання отримає статус «Помилка» з назвою поля, наприклад `Сторона: Заповніть це поле.`
-- Ціна вказується у **валюті акаунта FunPay** (видно біля поля ціни в чернетці), а не у валюті товару.
-- Застосунок працює через вебінтерфейс FunPay з твоїм ключем сесії, без обходу CAPTCHA чи інших механізмів захисту. Офіційного API FunPay для лотів немає, тож зміни на сайті FunPay можуть вимагати оновлення парсерів.
-- Фото можна перенести лише з лотів конкурентів під час копіювання; додати власні фото до чернетки через застосунок не можна. Піднімання лотів не підтримується. Розбір рядків продажів і рейтингу взято з робочого парсера іншого інструмента; на акаунті без продажів і відгуків його не перевірено.
-- Тексти вже опублікованого лота через застосунок не змінюються — лише ціна, наявність і активність. Для зміни текстів видали лот і опублікуй чернетку знову.
-- Товари для автовидачі зберігаються в локальній базі відкритим текстом. Захищай доступ до бази й комп'ютера.
+## Why it exists
 
-## Вимоги
+Running a FunPay shop by hand means opening hundreds of competitor listings, rewriting their texts, calculating prices that include the marketplace fee, creating lots one by one (FunPay punishes bursts of identical activity) and noticing when a source listing is gone. AutoBot turns that into a queue you configure once.
 
-- Python 3.13
-- PostgreSQL
-- Акаунт FunPay, у якому прийнято правила продавця (FunPay просить погодитися з ними під час першого продажу)
+## What it does
 
-## Встановлення
+| Area | Highlights |
+| --- | --- |
+| **Market analysis** | Price statistics (min, quartiles, median), share of online / auto-delivery sellers, strongest listings ranked by *rating × reviews + online + auto-delivery*, category parameters and common title words. Filter by rating, reviews, price, online, auto-delivery, rentals and a seller blocklist. |
+| **Competitor copying** | Copies a listing in one click: category parameters mapped only when confirmed, competitor photos re-uploaded to your account, **RU + EN texts rewritten by AI in a single request** (facts kept, no new promises added), price calculated so buyers see the competitor's price *after* FunPay's fee. |
+| **Auto-copy campaigns** | A queue of categories, each with a target number of copies, selection criteria and ordering. Criteria can be **shared by all categories** or overridden per category. A live preview shows exactly which listings would be copied next. Runs in the background, one listing at a time. |
+| **Anti-spam pacing** | Random pause between publications (configurable range), rolling 24-hour limit, a single exclusive publish slot, automatic pause when FunPay answers HTTP 429. |
+| **Original watch** | Periodically checks that each competitor original still exists. When one vanishes (confirmed twice, with a guard against mass false alarms) it can notify you, or **publish a replacement first and delete the old copy afterwards**. |
+| **Find the original** | Paste the title of a sold lot and see which competitor listing it was copied from. |
+| **Price multiplier** | Sell copies at `competitor price × N` (for example `×1.2`), applied everywhere copies are made. |
+| **Publishing queue** | Draft → ready → queue → published. Duplicate protection, retries only for network errors, and a manual mode that prepares copy-paste data for you. |
+| **Offer management** | Sync the state of all your lots, change price / stock / activity with verification, delete lots. |
+| **Monitoring & alerts** | Detects lots that disappeared from FunPay and new paid orders, with Telegram notifications. |
+| **Telegram control panel** | Manage the whole auto-copy queue from your phone: status, categories, targets, criteria, ordering, price multiplier, pacing, previews, on/off. Access is restricted to allowed Telegram user IDs. |
+| **Free AI text generation** | Provider chain *Groq → Gemini → OpenRouter → local Ollama* with per-model cooldowns on rate limits. No paid API required. |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph UI["Interfaces"]
+        WEB["Web panel<br/>(Jinja + vanilla JS)"]
+        TG["Telegram bot<br/>(aiogram 3)"]
+    end
+
+    subgraph APP["FastAPI application"]
+        API["REST API"]
+        SVC["Services<br/>copy · pricing · pacing · AI · watch"]
+        JOBS["Background jobs<br/>auto-copy · publisher · original watch · monitor"]
+    end
+
+    DB[("PostgreSQL")]
+    FP["FunPay<br/>(web interface, session cookie)"]
+    AI["AI providers<br/>Groq · Gemini · OpenRouter · Ollama"]
+
+    WEB --> API
+    TG --> SVC
+    API --> SVC
+    JOBS --> SVC
+    SVC --> DB
+    SVC --> FP
+    SVC --> AI
+```
+
+- **One business-logic layer.** The REST API, the Telegram bot and the background jobs all call the same services, so a rule (for example "a category cannot be added twice") exists once and behaves identically everywhere.
+- **Single process.** `uvicorn app.main:app` starts the web panel, the background loops and the Telegram bot together.
+- **SQLAlchemy 2 + Alembic** for persistence and schema migrations.
+- **`httpx`** client with hand-written HTML parsers for FunPay pages (there is no official API).
+
+### Engineering notes
+
+A few problems that shaped the design:
+
+- **Never publish twice.** FunPay does not return the ID of a newly created lot. The publisher stores a snapshot of your existing lots before saving, then reconciles by diffing afterwards. If the result is ambiguous (timeout, ambiguous match) it refuses to retry automatically and flags the publication for a human instead of risking a duplicate.
+- **Correct prices.** Category pages show the *buyer* price (with the marketplace fee) while the lot form takes the *seller* price. The app asks FunPay's own calculator for the fee factor and searches for the seller price whose buyer price matches the target, handling rounding to the cent.
+- **Rate-limit friendly.** Pacing is derived from the time of the previous save, so the random pause stays stable across checks and restarts. A process-wide lock guarantees one publication at a time across the UI, the queue and the auto-copy loop.
+- **Safe form validation.** Marketplace limits (for example the 30-line description limit) were discovered with a probe that submits the form with an empty price: FunPay returns every field error and creates nothing.
+- **Resilient background loops.** Session expiry is detected and surfaced as a banner and a notification; 429 responses pause the loop; repeated failures of the same kind stop a category instead of hammering the site.
+- **Tests without the internet.** 460+ tests run against in-memory SQLite and saved HTML fixtures; nothing talks to FunPay or to an AI provider.
+
+## Tech stack
+
+Python 3.13 · FastAPI · SQLAlchemy 2 · Alembic · PostgreSQL · httpx · aiogram 3 · Jinja2 · vanilla JavaScript · pytest
+
+## Quick start
+
+Requirements: Python 3.13, PostgreSQL, a FunPay account.
 
 ```bash
 git clone https://github.com/Delukich/funpay-autobot.git
 cd funpay-autobot
 python -m venv .venv
+# Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
 ```
 
-Активуй віртуальне середовище (Windows: `.venv\Scripts\activate`, Linux/macOS: `source .venv/bin/activate`) і встанови залежності:
-
-```bash
-pip install -r requirements-dev.txt
-```
-
-Для запуску без тестів достатньо `requirements.txt`.
-
-### База даних
-
-Створи користувача й базу в PostgreSQL (назви мають збігатися з `.env`):
+Create the database:
 
 ```sql
-CREATE USER funpay_app WITH PASSWORD 'your_password_here';
+CREATE USER funpay_app WITH PASSWORD 'choose_a_password';
 CREATE DATABASE funpay_autobot OWNER funpay_app;
 ```
 
-### Налаштування
-
-Скопіюй приклад і заповни значення:
+Configure and migrate:
 
 ```bash
-cp .env.example .env
-```
-
-| Змінна | Призначення |
-| --- | --- |
-| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Підключення до PostgreSQL. |
-| `FUNPAY_GOLDEN_KEY` | Ключ сесії FunPay (див. нижче). Без нього не працюють синхронізація, поля категорій і публікація. |
-| `PUBLICATION_WORKER_ENABLED` | `true` — застосунок сам публікує завдання з черги «Публікацій». За замовчуванням `false`: завдання лише чекають. Автокопіювання від цього не залежить. |
-| `PUBLICATION_WORKER_INTERVAL_SECONDS` | Як часто перевіряється черга (типово 10). |
-| `PUBLICATION_WORKER_BATCH_SIZE` | Скільки завдань за один прохід (типово 10). |
-| `PUBLICATION_MAX_ATTEMPTS` | Скільки разів пробувати при мережевих збоях (типово 3). |
-| `PUBLICATION_RETRY_DELAY_SECONDS` | Пауза перед першим повтором; далі подвоюється (типово 60). |
-| `PUBLISH_MIN_DELAY_SECONDS`, `PUBLISH_MAX_DELAY_SECONDS` | Типові межі випадкової паузи між створеннями лотів (30 і 120). Змінюються в інтерфейсі: «Автокопіювання» → «Пауза між лотами і денний ліміт». |
-| `PUBLISH_DAILY_LIMIT` | Типовий ліміт нових лотів за 24 години (50; `0` — без ліміту). Змінюється там само в інтерфейсі. |
-| `AUTO_COPY_TICK_SECONDS` | Як часто автокопіювання перевіряє, чи можна публікувати наступний лот (типово 20). |
-| `AI_PROVIDERS` | Порядок AI-провайдерів (типово `groq,gemini,openrouter,ollama`). Прибери `ollama`, щоб ніколи не навантажувати комп'ютер. |
-| `GROQ_API_KEY`, `GROQ_MODELS` | Основний безкоштовний провайдер, ключ без картки: https://console.groq.com/keys. |
-| `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS` | Запасний провайдер (безкоштовно ~20 запитів на день на модель): https://aistudio.google.com/apikey. |
-| `OPENROUTER_API_KEY`, `OPENROUTER_MODELS` | Необов'язково: моделі з `:free` (~50 запитів на день). |
-| `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Локальна модель через Ollama — останній запасний варіант, навантажує комп'ютер. |
-| `AI_EMOJI_MODE` | Емоджі в AI-текстах: `match` (нові, у кількості як в оригіналі), `always` або `off`. |
-| `MONITOR_ENABLED`, `MONITOR_INTERVAL_MINUTES` | `true` — фонова перевірка лотів і продажів кожні N хвилин (типово 15). За замовчуванням вимкнено. |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Необов'язково: сповіщення в Telegram. Бота створи через @BotFather, напиши йому хоча б одне повідомлення; ID чату — твій ID користувача або групи. |
-| `TELEGRAM_ALLOWED_USER_IDS` | ID користувачів Telegram через кому, яким дозволено керувати ботом. |
-| `TELEGRAM_BOT_IN_SERVER` | `true` (типово): бот запускається разом із вебсервером однією командою. `false` — запускати окремо `python -m app.telegram.main`. Не запускай обидва одночасно. |
-
-#### Як отримати `FUNPAY_GOLDEN_KEY`
-
-1. Увійди на funpay.com у браузері.
-2. Відкрий інструменти розробника (F12) → Application/Storage → Cookies → `https://funpay.com`.
-3. Скопіюй значення cookie `golden_key` у `.env`.
-
-Ключ дає повний доступ до акаунта FunPay. Не публікуй його і не додавай у Git: `.env` уже в `.gitignore`. Якщо ключ потрапив у чужі руки, вважай акаунт скомпрометованим і звернися до підтримки FunPay.
-
-### Міграції
-
-```bash
+cp .env.example .env        # then edit .env
 alembic upgrade head
 ```
 
-Перевірити, що модель і схема БД збігаються:
-
-```bash
-alembic check
-```
-
-## Запуск
+Start everything (web panel, background jobs and the Telegram bot) with one command:
 
 ```bash
 uvicorn app.main:app --port 8000
 ```
 
-Відкрий http://localhost:8000. Документація API — http://localhost:8000/docs.
+Open <http://localhost:8000>, go to **Settings → Check connection → Sync catalog**, then to **Auto-copy** to add your first category.
 
-## Як користуватися
+New to Python or PostgreSQL? There is a step-by-step Windows guide in Ukrainian: [docs/uk/SETUP_FROM_SCRATCH.md](docs/uk/SETUP_FROM_SCRATCH.md).
 
-1. **Налаштування** → «Перевірити з'єднання», потім «Синхронізувати каталог». Там же видно, чи ввімкнені фонові задачі.
-2. **Товари** → додай товар і, за бажанням, категорію FunPay за замовчуванням.
-3. **Чернетки** → обери товар і, за бажанням, шаблон («Керувати шаблонами» поруч), перевір ціну у валюті FunPay, заповни поля категорії, збережи й натисни «Позначити як готову». Якщо чогось бракує, під чернеткою буде список.
-4. **Публікації** → обери готову чернетку, спосіб (автоматично або вручну) і чи робити лот одразу активним, і створи завдання.
-   - Автоматично: з увімкненою фоновою публікацією лот з'явиться на FunPay; у таблиці буде посилання на нього.
-   - Вручну: натисни «Розмістити», перенеси дані у форму FunPay, збережи лот і встав його ID або посилання.
-5. **Публікації** → «Перевірити лоти на FunPay» показує актуальний стан; «Змінити» міняє ціну, наявність або активність лота; «Видалити лот» прибирає його з FunPay.
-6. **Автокопіювання** → додай категорію, задай кількість копій і критерії, перевір «Що буде скопійовано» й натисни «Увімкнути автокопіювання». Стан, прогрес і помилки видно в картці категорії.
-7. **Ринок** (за бажанням) → обери категорію й фільтр, «Проаналізувати», вкажи товар і його параметри, «Згенерувати лот», перевір текст і ціну та «Створити» — з галочкою «Одразу поставити в чергу» лот буде опубліковано автоматично.
-8. **Огляд** → баланс, рейтинг, продажі й останні замовлення.
+### Configuration
 
-## Як працює публікація
+All settings live in `.env` (see [`.env.example`](.env.example) for every option). The important ones:
 
-1. Застосунок ще раз перевіряє чернетку (статус «Готова», ціна, доступна категорія, активний товар).
-2. Шукає серед твоїх лотів у цій категорії лот із такою самою назвою. Якщо знаходить — прив'язує його й не створює новий.
-3. Завантажує свіжу форму лота, заповнює й зберігає.
-4. FunPay не повертає ID нового лота, тому застосунок знаходить його у списку твоїх лотів. Лише тоді завдання отримує статус «Опубліковано», а чернетка — «Опублікована».
+| Variable | Purpose |
+| --- | --- |
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | PostgreSQL connection. |
+| `FUNPAY_GOLDEN_KEY` | Your FunPay session cookie (`golden_key`). **Full access to your account — keep it secret.** Get it from your browser's DevTools → Application → Cookies → `funpay.com`. |
+| `GROQ_API_KEY` | Free key from [console.groq.com](https://console.groq.com/keys). Gemini / OpenRouter / Ollama are optional fallbacks. |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_IDS` | Optional Telegram control. Create a bot with [@BotFather](https://t.me/BotFather); only the listed user IDs can use it. |
+| `PUBLISH_MIN_DELAY_SECONDS`, `PUBLISH_MAX_DELAY_SECONDS`, `PUBLISH_DAILY_LIMIT` | Default pacing (also editable in the UI). |
+| `TELEGRAM_BOT_IN_SERVER` | `true` starts the bot together with the server; `false` to run `python -m app.telegram.main` separately. |
 
-Захист і помилки:
+Secrets never leave `.env`, which is git-ignored.
 
-- Для однієї чернетки може бути лише одне завдання в черзі; опубліковану чернетку не можна поставити в чергу вдруге; чернетку в черзі не можна редагувати.
-- Мережеві помилки та відповіді FunPay 5xx/429 повторюються з паузою, що зростає вдвічі. Повтор безпечний завдяки кроку 2.
-- Помилки полів, заборона доступу й ситуація «збережено, але лот не знайдено» не повторюються автоматично: завдання отримує статус «Помилка» з поясненням. Після виправлення натисни «Повторити».
-- Перед автоматичним збереженням застосунок фіксує знімок власних ID у цій категорії. Після переривання повторна звірка не створює лот автоматично: вона може прив'язати лише новий ID, який збігається з повною формою запиту. Для копій конкурентських лотів при невизначеному результаті доступна ручна звірка: вкажи ID власного лота, система перевірить акаунт, категорію й усі поля перед прив'язкою.
+## Using the Telegram bot
 
-Для копіювання конкурентських лотів застосовується окреме PostgreSQL advisory lock на категорію та вихідний ID. Він утримується до завершення публікації. Параметри переносяться лише за підтвердженим ID і точною міткою або однозначним точним збігом мітки. Невідому кількість чи невідповідні поля система не заповнює навмання.
+Send `/start` to your bot, then **⚙️ Auto-copy**:
 
-## Тести
-
-```bash
-pytest
+```
+⚙️ Auto-copy
+├─ 📋 Categories → category card
+│    ├─ enable / disable, move up / down, delete
+│    ├─ 🎯 target number of copies (or "until FunPay's limit")
+│    ├─ 🎛 criteria and ordering (own or shared)
+│    └─ 👀 preview of the listings that will be copied
+├─ 🎛 Shared criteria for all categories
+├─ 💰 Copy price multiplier
+├─ ⏱ Pause and daily limit
+└─ ▶️ Turn auto-copy on / off
 ```
 
-Тести використовують SQLite у пам'яті та збережену розмітку FunPay, тож не звертаються ні до твоєї бази, ні до FunPay.
+Dangerous actions (turning auto-copy on, deleting a category, resetting criteria) ask for confirmation.
 
-## Усунення проблем
-
-**`ImportError: DLL load failed ... An Application Control policy has blocked this file`** (Windows).
-Windows App Control / Smart App Control заблокував скомпільоване розширення SQLAlchemy (`*.pyd`). Перевстанови SQLAlchemy без C-розширень — вона працюватиме на чистому Python:
-
-```bash
-DISABLE_SQLALCHEMY_CEXT=1 pip install --force-reinstall --no-deps --no-binary sqlalchemy SQLAlchemy==2.1.4
-```
-
-У PowerShell спершу задай змінну: `$env:DISABLE_SQLALCHEMY_CEXT = "1"`, потім виконай `pip install ...` без префікса.
-
-## Структура
+## Project structure
 
 ```
 app/
-  api/                  # FastAPI-роутери (товари, чернетки, категорії, публікації, налаштування)
-  db/models/            # SQLAlchemy-моделі
-  integrations/funpay/  # HTTP-клієнт і парсери сторінок FunPay
-  jobs/                 # фонові задачі: черга публікацій, автокопіювання, моніторинг
-  services/             # бізнес-логіка (каталог, чернетки, публікація, AI-тексти, автокопіювання, антиспам)
-  static/, templates/   # вебінтерфейс
-migrations/             # Alembic
-tests/                  # pytest
+  api/                  FastAPI routers
+  db/models/            SQLAlchemy models
+  integrations/funpay/  HTTP client and page parsers for FunPay
+  jobs/                 background loops: publisher, auto-copy, original watch, monitor
+  services/             business logic: catalog, drafts, publishing, pricing, pacing, AI, auto-copy
+  telegram/             aiogram bot: menus, keyboards, FSM states
+  static/, templates/   web panel
+migrations/             Alembic migrations
+tests/                  pytest suite (+ saved HTML fixtures)
+docs/                   architecture notes
 ```
+
+More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The suite uses in-memory SQLite and recorded FunPay markup, so it needs neither the internet nor your account.
+
+## Limitations
+
+- Only **lot** categories are supported; in-game currency tables (`/chips/…`) are not.
+- FunPay has no official listing API. Site changes may require parser updates.
+- Photos can be transferred only from competitor listings while copying; there is no photo upload for hand-written drafts.
+- The texts of a published lot cannot be edited from the app (only price, stock and activity); delete and republish instead.
+- The web interface is in Ukrainian; there is no i18n layer yet.
+
+## Roadmap
+
+- English translation of the web interface
+- Screenshots / demo mode with sample data
+- Optional per-category price multiplier
+- Docker Compose setup
+
+## License
+
+[MIT](LICENSE)
