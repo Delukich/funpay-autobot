@@ -280,3 +280,61 @@ def test_sync_offer_states_spaces_out_category_pages(api_session_factory):
 
         sync_offer_states(db, Client(), pause_seconds=2.0, sleep=pauses.append)
     assert sorted(loaded) == [101, 102, 103] and pauses == [2.0, 2.0]
+
+
+def _http_error(status):
+    import httpx
+
+    request = httpx.Request("GET", "https://funpay.com/")
+    return httpx.HTTPStatusError("boom", request=request, response=httpx.Response(status, request=request))
+
+
+class FlakyClient(FakeClient):
+    """Fails the first `failures` account requests with the given HTTP status."""
+
+    def __init__(self, status, failures, **kwargs):
+        super().__init__(**kwargs)
+        self.status, self.failures, self.attempts = status, failures, 0
+
+    def get_account_info(self):
+        self.attempts += 1
+        if self.attempts <= self.failures:
+            raise _http_error(self.status)
+        return super().get_account_info()
+
+
+def _use_client(monkeypatch, fake):
+    from app.api import overview as overview_api
+
+    monkeypatch.setattr(deps.settings, "FUNPAY_GOLDEN_KEY", "key")
+    monkeypatch.setattr(deps, "FunPayClient", lambda key: fake)
+    monkeypatch.setattr(account_service, "_cache", None)
+    monkeypatch.setattr(overview_api, "RATE_LIMIT_RETRY_DELAYS", (0.0, 0.0))
+
+
+def test_overview_retries_a_short_rate_limit(client, published, monkeypatch):
+    fake = FlakyClient(429, failures=2, offers=[])
+    _use_client(monkeypatch, fake)
+
+    response = client.get("/api/overview?refresh=true")
+
+    assert response.status_code == 200, response.text
+    assert fake.attempts == 3
+
+
+def test_overview_gives_up_when_the_rate_limit_lasts(client, published, monkeypatch):
+    fake = FlakyClient(429, failures=99, offers=[])
+    _use_client(monkeypatch, fake)
+
+    response = client.get("/api/overview?refresh=true")
+
+    assert response.status_code == 502 and "429" in response.json()["detail"]
+    assert fake.attempts == 3  # first try + two retries
+
+
+def test_overview_does_not_retry_other_errors(client, published, monkeypatch):
+    fake = FlakyClient(500, failures=99, offers=[])
+    _use_client(monkeypatch, fake)
+
+    assert client.get("/api/overview?refresh=true").status_code == 502
+    assert fake.attempts == 1

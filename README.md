@@ -8,7 +8,7 @@
 **A self-hosted automation tool for sellers on [FunPay](https://funpay.com), a marketplace for game accounts, items and services.**
 It watches competitors' listings, copies the best ones into your own shop with freshly AI-written texts, prices them correctly after the marketplace fee, publishes them at a safe pace, and replaces them automatically when the original disappears. Everything is controlled from a web panel or a Telegram bot.
 
-> 🇺🇦 [Українська версія](README.uk.md) · The web panel and the Telegram bot are available in **English and Ukrainian** (switch in the sidebar or with `/language` in the bot).
+> The web panel and the Telegram bot are available in **English and Ukrainian** (switch in the sidebar or with `/language` in the bot).
 
 > **Disclaimer.** This is an independent hobby project, not affiliated with or endorsed by FunPay. FunPay has no public API for listings, so the app drives the website with your own session cookie. Use it only with your own account and check the marketplace rules before automating anything.
 
@@ -118,7 +118,7 @@ On Windows you can also just double-click `Start FunPayAutoBot.bat`: it applies 
 
 Open <http://localhost:8000>, go to **Settings → Check connection → Sync catalog**, then to **Auto-copy** to add your first category.
 
-New to Python or PostgreSQL? There is a step-by-step Windows guide in Ukrainian: [docs/uk/SETUP_FROM_SCRATCH.md](docs/uk/SETUP_FROM_SCRATCH.md).
+New to Python or PostgreSQL? There is a step-by-step Windows guide: [docs/SETUP_FROM_SCRATCH.md](docs/SETUP_FROM_SCRATCH.md).
 
 ### Configuration
 

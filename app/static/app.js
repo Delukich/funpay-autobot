@@ -155,7 +155,9 @@ async function requestJson(url, options = {}) {
     const message = Array.isArray(detail)
       ? detail.map((item) => item.msg).join("; ")
       : detail;
-    throw new Error(message || t("Помилка HTTP {0}.", response.status));
+    const error = new Error(message || t("Помилка HTTP {0}.", response.status));
+    error.status = response.status;
+    throw error;
   }
 
   return data;

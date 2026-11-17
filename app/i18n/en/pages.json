@@ -241,5 +241,6 @@
   "заголовок і опис з підстановками": "title and description with placeholders",
   "Сповіщення в Telegram": "Telegram notifications",
   "Коли лот замінено (старий видалено)": "When a lot is replaced (the old one deleted)",
-  "Перезапусти сервер, щоб змінювати ці налаштування.": "Restart the server to change these settings."
+  "Перезапусти сервер, щоб змінювати ці налаштування.": "Restart the server to change these settings.",
+  "FunPay тимчасово не відповів. Повторюю спробу через {0} с...": "FunPay did not respond for the moment. Trying again in {0} s..."
 }
