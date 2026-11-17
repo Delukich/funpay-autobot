@@ -77,7 +77,7 @@ def serialize_product(
         if item is not None:
             result.category = serialize_subcategory(item)
 
-    # Навіть якщо ціна не вказана, повертаємо актуальну комісію.
+    # Return the current commission even when no price is given.
     result = result.model_copy(
         update={"commission_percent": commission_percent}
     )
@@ -168,7 +168,7 @@ def update_product(
 
     check_product_category(db, product, data.funpay_subcategory_id)
 
-    # Оновлюємо поля товару, не змінюючи його статус.
+    # Update the product fields without changing its status.
     update_data = data.model_dump(exclude={"is_active"})
 
     for field, value in update_data.items():

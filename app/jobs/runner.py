@@ -60,7 +60,7 @@ async def publication_worker_loop() -> None:
 
     while True:
         try:
-            # Виконуємо синхронну роботу з БД і FunPay поза event loop.
+            # Run the blocking database and FunPay work outside the event loop.
             processed = await asyncio.to_thread(process)
 
             if processed:

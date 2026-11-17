@@ -6,7 +6,7 @@ CENT = Decimal("0.01")
 
 
 def money(value: Decimal) -> Decimal:
-    """Округлює грошове значення до двох знаків після коми."""
+    """Round a money value to two decimal places."""
     return value.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
@@ -24,7 +24,7 @@ def calculate_profit(
     sale_price: Decimal,
     commission_percent: Decimal = Decimal("0"),
 ) -> ProfitResult:
-    """Розраховує прибуток з урахуванням комісії платформи."""
+    """Calculate the profit after the platform commission."""
 
     if purchase_cost < 0:
         raise ValueError("Собівартість не може бути від'ємною.")

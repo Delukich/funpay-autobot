@@ -124,14 +124,14 @@ def process_due_publications(
     pacing: bool = False,
 ) -> int:
     """
-    Обробляє готові до запуску завдання.
+    Process the tasks that are ready to run.
 
-    pacing=True: одна публікація за раз з випадковою антиспам-паузою між
-    публікаціями і денним лімітом (див. app/services/publish_pacing.py).
+    pacing=True: one publication at a time, with a random anti-spam pause
+    between publications and a daily limit (see app/services/publish_pacing.py).
 
-    publisher — функція реальної публікації на FunPay.
-    Поки її не передано, завдання залишаються без змін.
-    Повертає кількість оброблених завдань.
+    publisher is the function that really publishes to FunPay. Until one is
+    passed, the tasks stay unchanged.
+    Returns the number of processed tasks.
     """
     if publisher is None:
         return 0
@@ -189,7 +189,7 @@ def process_due_publications(
 
         publication_ids = [item.id for item in publications]
 
-        # Позначаємо завдання як зайняті до початку зовнішньої операції.
+        # Mark the tasks as busy before the external operation starts.
         for publication in publications:
             publication.status = "processing"
             publication.attempts += 1
@@ -199,7 +199,7 @@ def process_due_publications(
 
         for index, publication_id in enumerate(publication_ids):
             if index and delay_between_seconds:
-                # Не навантажуємо FunPay серією запитів.
+                # Do not hit FunPay with a burst of requests.
                 sleep(delay_between_seconds)
 
             _process_one(

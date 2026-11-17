@@ -364,7 +364,7 @@
     aiMessage.textContent = AI_HINT;
     aiMessage.classList.remove("is-error", "is-success");
 
-    // Товар уже пов'язаний із чернеткою — змінювати його не дозволяємо.
+    // The product is already linked to the draft: it cannot be changed here.
     cancelButton.hidden = false;
     setFormBusy(false);
     setMessage(message, `Редагуємо чернетку №${draft.id}.`);

@@ -23,7 +23,7 @@ def upgrade() -> None:
         ),
     )
 
-    # Початкове налаштування: комісія 0%.
+    # Initial setting: 0% commission.
     op.execute(
         sa.text(
             "INSERT INTO app_settings (id, commission_percent) "

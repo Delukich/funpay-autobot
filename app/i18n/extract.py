@@ -1,6 +1,6 @@
 """Finds the translatable strings in the code base (development tool).
 
-Used by ``scripts/i18n_check.py`` and by the tests to make sure that every
+Used by the tests to make sure that every
 user-facing Ukrainian string has an English translation.
 
 * Templates: the first argument of ``_("...")`` calls.

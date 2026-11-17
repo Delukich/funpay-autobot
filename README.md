@@ -76,7 +76,7 @@ A few problems that shaped the design:
 - **Rate-limit friendly.** Pacing is derived from the time of the previous save, so the random pause stays stable across checks and restarts. A process-wide lock guarantees one publication at a time across the UI, the queue and the auto-copy loop.
 - **Safe form validation.** Marketplace limits (for example the 30-line description limit) were discovered with a probe that submits the form with an empty price: FunPay returns every field error and creates nothing.
 - **Resilient background loops.** Session expiry is detected and surfaced as a banner and a notification; 429 responses pause the loop; repeated failures of the same kind stop a category instead of hammering the site.
-- **Tests without the internet.** 460+ tests run against in-memory SQLite and saved HTML fixtures; nothing talks to FunPay or to an AI provider.
+- **Tests without the internet.** 500+ tests run against in-memory SQLite and saved HTML fixtures; nothing talks to FunPay or to an AI provider.
 
 ## Tech stack
 
@@ -113,6 +113,8 @@ Start everything (web panel, background jobs and the Telegram bot) with one comm
 ```bash
 uvicorn app.main:app --port 8000
 ```
+
+On Windows you can also just double-click `Start FunPayAutoBot.bat`: it applies pending migrations, starts the server in a terminal window and opens the panel (close the window to stop).
 
 Open <http://localhost:8000>, go to **Settings → Check connection → Sync catalog**, then to **Auto-copy** to add your first category.
 
@@ -163,8 +165,8 @@ app/
   services/             business logic: catalog, drafts, publishing, pricing, pacing, AI, auto-copy
   telegram/             aiogram bot: menus, keyboards, FSM states
   static/, templates/   web panel
+  i18n/                 English translations (JSON message catalogs)
 migrations/             Alembic migrations
-i18n/                   English translations (JSON message catalogs)
 tests/                  pytest suite (+ saved HTML fixtures)
 docs/                   architecture notes
 ```
@@ -182,7 +184,7 @@ The suite uses in-memory SQLite and recorded FunPay markup, so it needs neither 
 
 ## Translating the interface
 
-Ukrainian is the source language: every user-facing string in the code and the templates is written in Ukrainian and is looked up in `app/i18n/en/*.json` to get its English version. Strings built at run time use patterns such as `"Показано {0} із {1}"`, so the code that builds them does not need to know about translations. A missing translation simply falls back to Ukrainian, and `tests/test_i18n.py` fails until it is added, so the catalog cannot silently fall behind. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#internationalisation) for the design and for how to add another language.
+Ukrainian is the source language and every user-facing text has an English translation in `app/i18n/en/*.json`; a test fails when one is missing. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#internationalisation) for the design and for how to add a language.
 
 ## Limitations
 
