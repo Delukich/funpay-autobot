@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- FunPay AutoBot: a letter F with its copy behind it (competitor listing → your copy). -->
+  <defs>
+    <linearGradient id="logo-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5b9cff"/>
+      <stop offset="1" stop-color="#2a56b0"/>
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="8" fill="url(#logo-bg)"/>
+  <path d="M8 9h12v4h-8v3h7v4h-7v6H8z" transform="translate(4 -3)" fill="#fff" fill-opacity="0.38"/>
+  <path d="M8 9h12v4h-8v3h7v4h-7v6H8z" fill="#fff"/>
+</svg>

@@ -1,48 +1,47 @@
 {% extends "base.html" %}
 
-{% block title %}Публікації{% endblock %}
+{% block title %}{{ _("Публікації") }}{% endblock %}
 
 {% block content %}
 {% if not worker_enabled %}
 <p class="notice">
-  Фонова публікація черги вимкнена — нові завдання чекатимуть
-  (<code>PUBLICATION_WORKER_ENABLED=true</code> у .env). На автокопіювання це не впливає.
+  {{ _("Фонова публікація черги вимкнена — нові завдання чекатимуть (") }}<code>PUBLICATION_WORKER_ENABLED=true</code> {{ _("у .env). На автокопіювання це не впливає.") }}
 </p>
 {% endif %}
 
 <details class="panel panel-collapsible">
-  <summary><h2>Нове завдання</h2>
-    <span class="summary-hint">опублікувати готову чернетку</span></summary>
+  <summary><h2>{{ _("Нове завдання") }}</h2>
+    <span class="summary-hint">{{ _("опублікувати готову чернетку") }}</span></summary>
 
   <form id="publication-form" class="form-grid">
     <div class="field">
-      <label for="draft-id">Готова чернетка</label>
+      <label for="draft-id">{{ _("Готова чернетка") }}</label>
       <select id="draft-id" required>
-        <option value="">Завантаження чернеток...</option>
+        <option value="">{{ _("Завантаження чернеток...") }}</option>
       </select>
     </div>
 
     <div class="field">
-      <label for="publication-mode">Спосіб</label>
+      <label for="publication-mode">{{ _("Спосіб") }}</label>
       <select id="publication-mode">
-        <option value="auto">Автоматично (застосунок опублікує сам)</option>
-        <option value="manual">Вручну: я розміщу лот сам</option>
+        <option value="auto">{{ _("Автоматично (застосунок опублікує сам)") }}</option>
+        <option value="manual">{{ _("Вручну: я розміщу лот сам") }}</option>
       </select>
     </div>
 
     <div class="field">
-      <label for="scheduled-at">Час публікації</label>
+      <label for="scheduled-at">{{ _("Час публікації") }}</label>
       <input id="scheduled-at" type="datetime-local" />
-      <p class="field-hint">Порожньо — якнайшвидше.</p>
+      <p class="field-hint">{{ _("Порожньо — якнайшвидше.") }}</p>
     </div>
 
     <label class="check span-all" for="make-active">
       <input id="make-active" type="checkbox" checked />
-      Одразу активний лот (видимий покупцям)
+      {{ _("Одразу активний лот (видимий покупцям)") }}
     </label>
 
     <div class="actions">
-      <button class="btn-primary" type="submit">Створити завдання</button>
+      <button class="btn-primary" type="submit">{{ _("Створити завдання") }}</button>
     </div>
   </form>
 
@@ -50,45 +49,44 @@
 </details>
 
 <section id="manual-panel" class="panel" hidden>
-  <h2 id="manual-heading">Ручне розміщення</h2>
+  <h2 id="manual-heading">{{ _("Ручне розміщення") }}</h2>
   <p id="manual-instructions" class="muted">
-    Відкрий форму FunPay, перенеси дані, збережи лот і встав сюди його ID або
-    посилання на нього. Застосунок перевірить, що лот є серед твоїх лотів.
+    {{ _("Відкрий форму FunPay, перенеси дані, збережи лот і встав сюди його ID або посилання на нього. Застосунок перевірить, що лот є серед твоїх лотів.") }}
   </p>
-  <p><a id="manual-form-link" href="#" target="_blank" rel="noopener noreferrer">Відкрити форму лота на FunPay</a></p>
+  <p><a id="manual-form-link" href="#" target="_blank" rel="noopener noreferrer">{{ _("Відкрити форму лота на FunPay") }}</a></p>
   <div id="manual-fields" class="manual-fields"></div>
 
   <form id="manual-confirm-form" class="form-grid">
     <div class="field span-all">
-      <label for="manual-offer">ID лота або посилання на нього</label>
+      <label for="manual-offer">{{ _("ID лота або посилання на нього") }}</label>
       <input id="manual-offer" required placeholder="https://funpay.com/lots/offerEdit?node=...&offer=..." />
     </div>
     <div class="actions">
-      <button class="btn-primary" type="submit">Підтвердити розміщення</button>
-      <button id="manual-close" type="button">Закрити</button>
+      <button class="btn-primary" type="submit">{{ _("Підтвердити розміщення") }}</button>
+      <button id="manual-close" type="button">{{ _("Закрити") }}</button>
     </div>
   </form>
   <p id="manual-message" class="message" role="status"></p>
 </section>
 
 <section class="panel">
-  <h2>Черга та історія</h2>
+  <h2>{{ _("Черга та історія") }}</h2>
 
   <div class="toolbar">
     <div class="field">
-      <label for="status-filter">Статус</label>
+      <label for="status-filter">{{ _("Статус") }}</label>
       <select id="status-filter">
-        <option value="">Усі статуси</option>
-        <option value="pending">Очікує</option>
-        <option value="processing">Виконується</option>
-        <option value="published">Опубліковано</option>
-        <option value="failed">Помилка</option>
-        <option value="cancelled">Скасовано</option>
-        <option value="manual">Чекає ручного розміщення</option>
+        <option value="">{{ _("Усі статуси") }}</option>
+        <option value="pending">{{ _("Очікує") }}</option>
+        <option value="processing">{{ _("Виконується") }}</option>
+        <option value="published">{{ _("Опубліковано") }}</option>
+        <option value="failed">{{ _("Помилка") }}</option>
+        <option value="cancelled">{{ _("Скасовано") }}</option>
+        <option value="manual">{{ _("Чекає ручного розміщення") }}</option>
       </select>
     </div>
-    <button id="refresh-button" type="button">Оновити</button>
-    <button id="sync-offers-button" type="button">Перевірити лоти на FunPay</button>
+    <button id="refresh-button" type="button">{{ _("Оновити") }}</button>
+    <button id="sync-offers-button" type="button">{{ _("Перевірити лоти на FunPay") }}</button>
   </div>
 
   <p id="list-message" class="message" role="status"></p>
@@ -98,17 +96,17 @@
       <thead>
         <tr>
           <th>ID</th>
-          <th>Чернетка</th>
-          <th>Статус</th>
-          <th>Заплановано</th>
-          <th>Створено</th>
-          <th>Спроби</th>
-          <th>Результат</th>
-          <th>Дії</th>
+          <th>{{ _("Чернетка") }}</th>
+          <th>{{ _("Статус") }}</th>
+          <th>{{ _("Заплановано") }}</th>
+          <th>{{ _("Створено") }}</th>
+          <th>{{ _("Спроби") }}</th>
+          <th>{{ _("Результат") }}</th>
+          <th>{{ _("Дії") }}</th>
         </tr>
       </thead>
       <tbody id="publications-body">
-        <tr><td colspan="8">Завантаження...</td></tr>
+        <tr><td colspan="8">{{ _("Завантаження...") }}</td></tr>
       </tbody>
     </table>
   </div>
@@ -527,8 +525,8 @@
       const result = await requestJson("/api/publications/sync-offers", { method: "POST" });
       setMessage(
         listMessage,
-        `Перевірено лотів: ${result.checked}. Активних: ${result.active}, ` +
-          `неактивних: ${result.inactive}, не знайдено: ${result.missing}.`,
+        t("Перевірено лотів: {0}. Активних: {1}, неактивних: {2}, не знайдено: {3}.",
+          result.checked, result.active, result.inactive, result.missing),
         result.missing ? "error" : "success",
       );
       await loadPublications();

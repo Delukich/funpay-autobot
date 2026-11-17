@@ -1,100 +1,100 @@
 {% extends "base.html" %}
 
-{% block title %}Чернетки{% endblock %}
+{% block title %}{{ _("Чернетки") }}{% endblock %}
 
 {% block content %}
 <details id="draft-form-box" class="panel panel-collapsible">
-  <summary><h2 id="form-heading">Нова чернетка</h2>
-    <span class="summary-hint">заповнити вручну з товару</span></summary>
+  <summary><h2 id="form-heading">{{ _("Нова чернетка") }}</h2>
+    <span class="summary-hint">{{ _("заповнити вручну з товару") }}</span></summary>
 
   <form id="draft-form" class="form-grid">
     <div class="field">
-      <label for="product">Товар</label>
+      <label for="product">{{ _("Товар") }}</label>
       <select id="product" name="product_id" required>
-        <option value="">Завантаження товарів...</option>
+        <option value="">{{ _("Завантаження товарів...") }}</option>
       </select>
     </div>
 
     <div class="field">
-      <label for="template">Шаблон</label>
+      <label for="template">{{ _("Шаблон") }}</label>
       <select id="template">
-        <option value="">Без шаблону</option>
+        <option value="">{{ _("Без шаблону") }}</option>
       </select>
       <p class="field-hint">
-        Заповнює заголовок і опис даними товару. <a href="/templates">Керувати шаблонами</a>
+        {{ _("Заповнює заголовок і опис даними товару.") }} <a href="/templates">{{ _("Керувати шаблонами") }}</a>
       </p>
     </div>
 
     <div class="field">
-      <label for="price">Ціна <span id="price-currency"></span></label>
+      <label for="price">{{ _("Ціна") }} <span id="price-currency"></span></label>
       <input id="price" name="price" type="number" min="0" step="0.01" />
     </div>
 
     <div class="field span-all">
-      <label for="title">Заголовок</label>
+      <label for="title">{{ _("Заголовок") }}</label>
       <input id="title" name="title" maxlength="200" required />
     </div>
 
     <div class="field span-all">
-      <label for="description">Опис</label>
+      <label for="description">{{ _("Опис") }}</label>
       <textarea id="description" name="description" required></textarea>
     </div>
 
     <div class="field span-all">
-      <label for="title-en">Заголовок англійською</label>
+      <label for="title-en">{{ _("Заголовок англійською") }}</label>
       <input id="title-en" name="title_en" maxlength="200" />
-      <p class="field-hint">Необов'язково: якщо порожньо, FunPay отримає основний заголовок.</p>
+      <p class="field-hint">{{ _("Необов'язково: якщо порожньо, FunPay отримає основний заголовок.") }}</p>
     </div>
 
     <div class="field span-all">
-      <label for="description-en">Опис англійською</label>
+      <label for="description-en">{{ _("Опис англійською") }}</label>
       <textarea id="description-en" name="description_en"></textarea>
-      <p class="field-hint">Необов'язково: якщо порожньо, FunPay отримає основний опис.</p>
+      <p class="field-hint">{{ _("Необов'язково: якщо порожньо, FunPay отримає основний опис.") }}</p>
     </div>
 
     <div class="span-all ai-rewrite">
       <div class="actions">
-        <button id="ai-ru" type="button" class="btn-small">Переписати з AI — російською</button>
-        <button id="ai-en" type="button" class="btn-small">Переписати з AI — англійською</button>
+        <button id="ai-ru" type="button" class="btn-small">{{ _("Переписати з AI — російською") }}</button>
+        <button id="ai-en" type="button" class="btn-small">{{ _("Переписати з AI — англійською") }}</button>
       </div>
-      <p id="ai-message" class="field-hint">Текст з'явиться в полях вище — перевір і збережи.</p>
+      <p id="ai-message" class="field-hint">{{ _("Текст з'явиться в полях вище — перевір і збережи.") }}</p>
     </div>
 
     <div class="field">
-      <label for="amount">Наявність, шт.</label>
+      <label for="amount">{{ _("Наявність, шт.") }}</label>
       <input id="amount" name="amount" type="number" min="1" step="1" placeholder="1" />
-      <p class="field-hint">З автовидачею FunPay рахує наявність сам.</p>
+      <p class="field-hint">{{ _("З автовидачею FunPay рахує наявність сам.") }}</p>
     </div>
 
     <div class="field span-all">
-      <label for="auto-delivery">Товари для автовидачі (необов'язково)</label>
-      <textarea id="auto-delivery" name="auto_delivery_items" placeholder="Один рядок — один товар"></textarea>
-      <p class="field-hint">FunPay видаватиме їх покупцям автоматично, згори донизу.</p>
+      <label for="auto-delivery">{{ _("Товари для автовидачі (необов'язково)") }}</label>
+      <textarea id="auto-delivery" name="auto_delivery_items" placeholder="{{ _("Один рядок — один товар") }}"></textarea>
+      <p class="field-hint">{{ _("FunPay видаватиме їх покупцям автоматично, згори донизу.") }}</p>
     </div>
 
     <div class="field span-all">
-      <label for="category-search">Категорія FunPay</label>
+      <label for="category-search">{{ _("Категорія FunPay") }}</label>
       <div class="category-picker" id="category-picker">
         <div class="category-picker-selected" hidden></div>
         <input
           id="category-search"
           class="category-picker-input"
           type="search"
-          placeholder="Почни вводити назву гри або категорії..."
+          placeholder="{{ _("Почни вводити назву гри або категорії...") }}"
         />
         <ul class="category-picker-results" hidden></ul>
       </div>
     </div>
 
     <fieldset id="extra-fields" class="span-all" hidden>
-      <legend>Поля категорії на FunPay</legend>
+      <legend>{{ _("Поля категорії на FunPay") }}</legend>
       <p id="extra-fields-status" class="field-hint"></p>
       <div id="extra-fields-list" class="form-grid"></div>
     </fieldset>
 
     <div class="actions">
-      <button id="save-button" class="btn-primary" type="submit">Зберегти чернетку</button>
-      <button id="cancel-button" type="button" hidden>Скасувати редагування</button>
+      <button id="save-button" class="btn-primary" type="submit">{{ _("Зберегти чернетку") }}</button>
+      <button id="cancel-button" type="button" hidden>{{ _("Скасувати редагування") }}</button>
     </div>
   </form>
 
@@ -102,58 +102,59 @@
 </details>
 
 <details class="panel panel-collapsible">
-  <summary><h2>Імпортувати мій лот з FunPay</h2>
-    <span class="summary-hint">щоб зробити схожий лот</span></summary>
-  <p class="field-hint">Перед публікацією зміни назву — дубль бот не створить.</p>
+  <summary><h2>{{ _("Імпортувати мій лот з FunPay") }}</h2>
+    <span class="summary-hint">{{ _("щоб зробити схожий лот") }}</span></summary>
+  <p class="field-hint">{{ _("Перед публікацією зміни назву — дубль бот не створить.") }}</p>
   <form id="import-form" class="form-grid">
     <div class="field">
-      <label for="import-offer">Посилання на лот або його ID</label>
-      <input id="import-offer" placeholder="https://funpay.com/lots/offer?id=… або 81915398" required />
+      <label for="import-offer">{{ _("Посилання на лот або його ID") }}</label>
+      <input id="import-offer" placeholder="{{ _("https://funpay.com/lots/offer?id=… або 81915398") }}" required />
     </div>
     <div class="field span-all">
-      <label for="import-category-search">Категорія лота</label>
+      <label for="import-category-search">{{ _("Категорія лота") }}</label>
       <div class="category-picker" id="import-category-picker">
         <div class="category-picker-selected" hidden></div>
         <input id="import-category-search" class="category-picker-input" type="search"
-               placeholder="Почни вводити назву гри або категорії..." />
+               placeholder="{{ _("Почни вводити назву гри або категорії...") }}" />
         <ul class="category-picker-results" hidden></ul>
       </div>
     </div>
     <div class="actions span-all">
-      <button type="submit" class="btn-primary">Імпортувати</button>
+      <button type="submit" class="btn-primary">{{ _("Імпортувати") }}</button>
     </div>
   </form>
   <p id="import-message" class="message" role="status"></p>
 </details>
 
 <section class="panel">
-  <h2>Збережені чернетки</h2>
+  <h2>{{ _("Збережені чернетки") }}</h2>
+  <p id="list-message" class="message" role="status"></p>
 
   <div class="toolbar">
     <div class="field field-wide">
-      <label for="search">Пошук за заголовком та описом</label>
+      <label for="search">{{ _("Пошук за заголовком та описом") }}</label>
       <input id="search" type="search" />
     </div>
     <div class="field">
-      <label for="status-filter">Статус</label>
+      <label for="status-filter">{{ _("Статус") }}</label>
       <select id="status-filter">
-        <option value="">Усі статуси</option>
-        <option value="draft">Чернетка</option>
-        <option value="ready">Готова</option>
-        <option value="published">Опублікована</option>
+        <option value="">{{ _("Усі статуси") }}</option>
+        <option value="draft">{{ _("Чернетка") }}</option>
+        <option value="ready">{{ _("Готова") }}</option>
+        <option value="published">{{ _("Опублікована") }}</option>
       </select>
     </div>
     <div class="field">
-      <label for="product-filter">Товар</label>
+      <label for="product-filter">{{ _("Товар") }}</label>
       <select id="product-filter">
-        <option value="">Усі товари</option>
+        <option value="">{{ _("Усі товари") }}</option>
       </select>
     </div>
-    <button id="reset-filters" type="button">Скинути фільтри</button>
+    <button id="reset-filters" type="button">{{ _("Скинути фільтри") }}</button>
   </div>
 
   <p id="results-count" class="muted"></p>
-  <div id="draft-list" class="item-list">Завантаження...</div>
+  <div id="draft-list" class="item-list">{{ _("Завантаження...") }}</div>
 </section>
 {% endblock %}
 
@@ -187,6 +188,7 @@
   const extraList = document.getElementById("extra-fields-list");
   const draftList = document.getElementById("draft-list");
   const message = document.getElementById("message");
+  const listMessage = document.getElementById("list-message");
   const formHeading = document.getElementById("form-heading");
   const saveButton = document.getElementById("save-button");
   const cancelButton = document.getElementById("cancel-button");
@@ -611,7 +613,7 @@
         "success",
       );
     } catch (error) {
-      setMessage(message, error.message, "error");
+      setMessage(listMessage, error.message, "error");
       button.disabled = false;
     }
   }
@@ -624,9 +626,9 @@
       await requestJson(`/api/drafts/${draft.id}`, { method: "DELETE" });
       if (editingDraftId === draft.id) resetForm();
       await loadDrafts();
-      setMessage(message, `Чернетку №${draft.id} видалено.`, "success");
+      setMessage(listMessage, `Чернетку №${draft.id} видалено.`, "success");
     } catch (error) {
-      setMessage(message, error.message, "error");
+      setMessage(listMessage, error.message, "error");
       button.disabled = false;
     }
   }
@@ -766,7 +768,7 @@
       await loadTemplates();
       await loadDrafts();
     } catch (error) {
-      setMessage(message, `Не вдалося завантажити дані: ${error.message}`, "error");
+      setMessage(listMessage, `Не вдалося завантажити дані: ${error.message}`, "error");
       draftList.textContent = "Не вдалося завантажити чернетки.";
     }
   })();

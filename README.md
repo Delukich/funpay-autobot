@@ -8,7 +8,7 @@
 **A self-hosted automation tool for sellers on [FunPay](https://funpay.com), a marketplace for game accounts, items and services.**
 It watches competitors' listings, copies the best ones into your own shop with freshly AI-written texts, prices them correctly after the marketplace fee, publishes them at a safe pace, and replaces them automatically when the original disappears. Everything is controlled from a web panel or a Telegram bot.
 
-> 🇺🇦 [Українська версія](README.uk.md) · The web interface is currently in Ukrainian.
+> 🇺🇦 [Українська версія](README.uk.md) · The web panel and the Telegram bot are available in **English and Ukrainian** (switch in the sidebar or with `/language` in the bot).
 
 > **Disclaimer.** This is an independent hobby project, not affiliated with or endorsed by FunPay. FunPay has no public API for listings, so the app drives the website with your own session cookie. Use it only with your own account and check the marketplace rules before automating anything.
 
@@ -31,6 +31,7 @@ Running a FunPay shop by hand means opening hundreds of competitor listings, rew
 | **Offer management** | Sync the state of all your lots, change price / stock / activity with verification, delete lots. |
 | **Monitoring & alerts** | Detects lots that disappeared from FunPay and new paid orders, with Telegram notifications. |
 | **Telegram control panel** | Manage the whole auto-copy queue from your phone: status, categories, targets, criteria, ordering, price multiplier, pacing, previews, on/off. Access is restricted to allowed Telegram user IDs. |
+| **Two interface languages** | English and Ukrainian in the web panel, the Telegram bot and the notifications, switchable at any time. Translations live in plain JSON files and a test fails if a new text is left untranslated. |
 | **Free AI text generation** | Provider chain *Groq → Gemini → OpenRouter → local Ollama* with per-model cooldowns on rate limits. No paid API required. |
 
 ## Architecture
@@ -163,6 +164,7 @@ app/
   telegram/             aiogram bot: menus, keyboards, FSM states
   static/, templates/   web panel
 migrations/             Alembic migrations
+i18n/                   English translations (JSON message catalogs)
 tests/                  pytest suite (+ saved HTML fixtures)
 docs/                   architecture notes
 ```
@@ -178,17 +180,20 @@ pytest
 
 The suite uses in-memory SQLite and recorded FunPay markup, so it needs neither the internet nor your account.
 
+## Translating the interface
+
+Ukrainian is the source language: every user-facing string in the code and the templates is written in Ukrainian and is looked up in `app/i18n/en/*.json` to get its English version. Strings built at run time use patterns such as `"Показано {0} із {1}"`, so the code that builds them does not need to know about translations. A missing translation simply falls back to Ukrainian, and `tests/test_i18n.py` fails until it is added, so the catalog cannot silently fall behind. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#internationalisation) for the design and for how to add another language.
+
 ## Limitations
 
 - Only **lot** categories are supported; in-game currency tables (`/chips/…`) are not.
 - FunPay has no official listing API. Site changes may require parser updates.
 - Photos can be transferred only from competitor listings while copying; there is no photo upload for hand-written drafts.
 - The texts of a published lot cannot be edited from the app (only price, stock and activity); delete and republish instead.
-- The web interface is in Ukrainian; there is no i18n layer yet.
+- Texts that come from FunPay itself (listing titles, FunPay's own error messages) are shown as FunPay returns them.
 
 ## Roadmap
 
-- English translation of the web interface
 - Screenshots / demo mode with sample data
 - Optional per-category price multiplier
 - Docker Compose setup

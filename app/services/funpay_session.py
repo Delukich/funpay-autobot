@@ -21,10 +21,15 @@ logger = logging.getLogger(__name__)
 
 OK_TTL_SECONDS = 300
 BAD_TTL_SECONDS = 60
+# One "logged out" page is not proof: FunPay sometimes serves the anonymous
+# page to a valid session. Only a few such answers in a row count (and alert).
+CONFIRM_CHECKS = 2
+CONFIRM_DELAY_SECONDS = 3.0
 
 MESSAGE = (
-    "Сесія FunPay недійсна (ключ FUNPAY_GOLDEN_KEY протермінований або ти вийшов з акаунта). "
-    "Увійди на funpay.com у браузері, скопіюй свіже значення cookie golden_key у .env і перезапусти застосунок."
+    "FunPay кілька разів поспіль показав сторінку без входу в акаунт. Або ключ FUNPAY_GOLDEN_KEY протермінувався, "
+    "або FunPay тимчасово не впізнав сесію. Натисни «Перевірити з'єднання» в Налаштуваннях: якщо входу справді немає, "
+    "скопіюй свіже значення cookie golden_key з funpay.com у .env і перезапусти застосунок."
 )
 
 _lock = threading.Lock()
@@ -66,6 +71,12 @@ def ensure(client: FunPayClient, notify: Callable[[str], None] | None = None) ->
             return False
     try:
         authenticated = client.get_account_info().authenticated
+        for _ in range(0 if authenticated else CONFIRM_CHECKS):
+            time.sleep(CONFIRM_DELAY_SECONDS)
+            authenticated = client.get_account_info().authenticated
+            if authenticated:
+                logger.info("FunPay showed a logged-out page once, but the session is fine.")
+                break
     except Exception as exc:  # FunPay unreachable / page not understood: unknown
         logger.warning("FunPay session check failed: %s", type(exc).__name__)
         return False

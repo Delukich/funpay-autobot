@@ -1,50 +1,51 @@
 {% extends "base.html" %}
 
-{% block title %}Огляд{% endblock %}
+{% block title %}{{ _("Огляд") }}{% endblock %}
+
+{% block header_actions %}
+<span id="updated" class="muted"></span>
+<button id="refresh-button" type="button">{{ _("Оновити з FunPay") }}</button>
+{% endblock %}
 
 {% block content %}
-<div class="actions overview-actions">
-  <button id="refresh-button" type="button">Оновити з FunPay</button>
-  <span id="updated" class="muted"></span>
-</div>
 <p id="message" class="message" role="status"></p>
 <section id="overview-empty" class="empty-state" hidden>
-  <h2>Дані FunPay недоступні</h2>
+  <h2>{{ _("Дані FunPay недоступні") }}</h2>
   <p id="overview-empty-text"></p>
-  <p>Перевір ключ і з'єднання на сторінці <a href="/settings">«Налаштування»</a>.
-    <a href="/originals">«Знайти оригінал»</a> працює й без FunPay.</p>
+  <p>{{ _("Перевір ключ і з'єднання на сторінці") }} <a href="/settings">{{ _("«Налаштування»") }}</a>.
+    <a href="/originals">{{ _("«Знайти оригінал»") }}</a> {{ _("працює й без FunPay.") }}</p>
 </section>
 
 <section class="stat-grid" id="summary"></section>
 
 <section class="panel">
-  <h2>Продажі за 14 днів</h2>
+  <h2>{{ _("Продажі за 14 днів") }}</h2>
   <p id="sales-total" class="muted"></p>
-  <div id="sales-chart" class="bar-chart" role="img" aria-label="Сума продажів за днями"></div>
+  <div id="sales-chart" class="bar-chart" role="img" aria-label="{{ _("Сума продажів за днями") }}"></div>
   <div class="table-wrap">
     <table class="table">
-      <caption class="sr-only">Продажі за днями</caption>
-      <thead><tr><th>День</th><th>Продажів</th><th>Сума</th></tr></thead>
+      <caption class="sr-only">{{ _("Продажі за днями") }}</caption>
+      <thead><tr><th>{{ _("День") }}</th><th>{{ _("Продажів") }}</th><th>{{ _("Сума") }}</th></tr></thead>
       <tbody id="days-body"></tbody>
     </table>
   </div>
 </section>
 
 <section class="panel">
-  <h2>Категорії з найбільшими продажами</h2>
+  <h2>{{ _("Категорії з найбільшими продажами") }}</h2>
   <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>Категорія</th><th>Продажів</th><th>Сума</th><th>Середній чек</th></tr></thead>
+      <thead><tr><th>{{ _("Категорія") }}</th><th>{{ _("Продажів") }}</th><th>{{ _("Сума") }}</th><th>{{ _("Середній чек") }}</th></tr></thead>
       <tbody id="categories-body"></tbody>
     </table>
   </div>
 </section>
 
 <section class="panel">
-  <h2>Останні замовлення</h2>
+  <h2>{{ _("Останні замовлення") }}</h2>
   <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>Замовлення</th><th>Дата</th><th>Товар</th><th>Покупець</th><th>Сума</th><th>Статус</th><th></th></tr></thead>
+      <thead><tr><th>{{ _("Замовлення") }}</th><th>{{ _("Дата") }}</th><th>{{ _("Товар") }}</th><th>{{ _("Покупець") }}</th><th>{{ _("Сума") }}</th><th>{{ _("Статус") }}</th><th></th></tr></thead>
       <tbody id="orders-body"></tbody>
     </table>
   </div>
@@ -80,7 +81,7 @@
     chart.replaceChildren(
       ...series.map((day) => {
         const value = Number(day.sum);
-        const label = new Date(day.date).toLocaleDateString("uk-UA", { day: "2-digit", month: "2-digit" });
+        const label = new Date(day.date).toLocaleDateString(LOCALE, { day: "2-digit", month: "2-digit" });
         const tip = `${label}: ${day.count} продаж(ів), ${formatMoney(day.sum, currency)}`;
         return el(
           "div",

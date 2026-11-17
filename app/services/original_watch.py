@@ -193,6 +193,12 @@ def _distributed_pass_lock(db: Session):
         connection.close()
 
 
+def wants_notification(db: Session, kind: str) -> bool:
+    """Whether the Telegram message "original_gone" / "replaced" is switched on (default: yes)."""
+    app = db.get(AppSettings, 1)
+    return True if app is None else bool(getattr(app, f"notify_{kind}", True))
+
+
 def get_mode(db: Session) -> str:
     app = db.get(AppSettings, 1)
     mode = app.original_watch_mode if app else "off"
@@ -256,6 +262,8 @@ def _label(publication: Publication, draft: ListingDraft) -> str:
 REPLACEMENT_CANDIDATES = 3
 # Competitor offers that could not be copied as a replacement (this process only).
 _replacement_skips: dict[int, set[int]] = {}
+# The last FunPay refusal per category, so later passes can still say why.
+_replacement_refusals: dict[int, str] = {}
 
 
 def _replacement_candidates(db: Session, client: FunPayClient, category_id: int):
@@ -294,8 +302,12 @@ def _publish_replacement(
     except PublishError as exc:
         return f"не вдалося знайти заміну: {exc.message}"
     if not pool:
+        if category_id in _replacement_refusals:
+            return ("у категорії не лишилося лотів конкурентів, які вдалося б скопіювати "
+                    f"(останній {_replacement_refusals[category_id]})")
         return "у категорії немає нових лотів конкурентів для заміни"
 
+    last_refusal = None
     for offer in pool[:REPLACEMENT_CANDIDATES]:
         try:
             with funpay_errors():
@@ -308,6 +320,8 @@ def _publish_replacement(
             if exc.status_code in (404, 422):
                 # This competitor offer does not fit: try the next one.
                 _replacement_skips.setdefault(category_id, set()).add(offer.offer_id)
+                last_refusal = f"#{offer.offer_id}: {exc.message}"
+                _replacement_refusals[category_id] = last_refusal
                 continue
             if exc.status_code in (409, 429):
                 return f"заміну відкладено: {exc.message}"
@@ -315,6 +329,8 @@ def _publish_replacement(
         publication.replaced_by_offer_id = result.get("offer_id")
         db.commit()
         return None
+    if last_refusal:
+        return f"лоти конкурентів не вдалося скопіювати (останній {last_refusal}), спробую пізніше"
     return "найближчі лоти конкурентів не підійшли для копіювання, спробую пізніше"
 
 
@@ -358,10 +374,12 @@ def _try_replace(
     publication.offer_state = "deleted"
     publication.offer_checked_at = now
     publication.replaced_at = now
+    publication.replacement_note = None
+    publication.replacement_note_at = None
     db.commit()
     logger.info("Replaced copy %s by %s: original %s is gone.",
                 publication.funpay_offer_id, publication.replaced_by_offer_id, draft.source_offer_id)
-    if notify:
+    if notify and wants_notification(db, "replaced"):
         notify(
             f"🔄 Замінено: оригінал конкурента #{draft.source_offer_id} зник, тож твій лот "
             f"#{publication.funpay_offer_id} видалено, а замість нього опубліковано #{publication.replaced_by_offer_id}."
@@ -529,7 +547,7 @@ def _run_pass(
                 publication.original_state = GONE
                 publication.original_next_check_at = now + check_interval(publication.id)
                 db.commit()
-                if first_time and notify:
+                if first_time and notify and wants_notification(db, "original_gone"):
                     notify(
                         f"⚠️ Оригінал #{draft.source_offer_id} зник з FunPay: твій {_label(publication, draft)} "
                         + ("буде замінено." if mode == "replace" else "потребує уваги.")
@@ -540,8 +558,12 @@ def _run_pass(
                     if reason is None:
                         result.replaced += 1
                     else:
+                        # Kept on the copy, so the reason is visible in Settings
+                        # and not only in the first Telegram message.
+                        publication.replacement_note = reason[:1000]
+                        publication.replacement_note_at = _now()
                         result.notes.append(f"{_label(publication, draft)}: не замінено — {reason}")
-                        if first_time and notify:
+                        if first_time and notify and wants_notification(db, "original_gone"):
                             notify(f"ℹ️ {_label(publication, draft)} не замінено: {reason}.")
                         publication.original_next_check_at = now + UNKNOWN_RETRY
                 elif mode == "replace" and result.rate_limited:

@@ -11,6 +11,17 @@ from app.services import funpay_session, publish_pacing
 
 
 @pytest.fixture(autouse=True)
+def interface_language_from_the_browser_only(monkeypatch):
+    """Tests never read the language saved in the real database."""
+    from app.services import language
+
+    monkeypatch.setattr(language, "_saved_from_database", lambda: None)
+    language._cached = (0.0, None)
+    yield
+    language._cached = (0.0, None)
+
+
+@pytest.fixture(autouse=True)
 def clean_publish_pacing():
     # Offer saves recorded in one test must not pace the next one.
     publish_pacing.reset()

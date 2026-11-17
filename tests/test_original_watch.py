@@ -65,6 +65,7 @@ def env(api_session_factory, catalog, monkeypatch):
     state.published = []      # competitor offers copied as replacements
     state.copy_errors = {}    # competitor offer id -> exception
     ow._replacement_skips.clear()
+    ow._replacement_refusals.clear()
 
     def fake_candidates(db, client, category_id):
         if isinstance(state.pool, Exception):
@@ -485,3 +486,75 @@ def test_replacement_candidates_use_category_criteria_or_market_filter(api_sessi
         pool = ow._replacement_candidates(db, client, catalog["active"])
         assert [o.offer_id for o in pool] == [1]  # 4 was skipped by auto-copy
         assert seen["filters"].min_reviews == 50 and seen["sort"] == "cheapest"
+
+
+def test_failed_replacement_reason_is_kept_until_it_succeeds(env):
+    from app.core.errors import ServiceError
+
+    env.setup()
+    env.copy_errors[900] = ServiceError("Антиспам-пауза: наступну публікацію можна зробити через 40 с.", 429)
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1)
+    env.make_due(pub)
+    env.run(FakeClient({70: [GONE]}))
+    p = env.publication(pub)
+    assert "відкладено" in p.replacement_note and p.replacement_note_at is not None
+
+    del env.copy_errors[900]
+    env.make_due(pub)
+    assert env.run(FakeClient({70: [GONE]})).replaced == 1
+    p = env.publication(pub)
+    assert p.replacement_note is None and p.replacement_note_at is None
+
+
+def test_refused_candidates_name_the_funpay_reason_in_later_passes(env):
+    from app.core.errors import ServiceError
+
+    env.setup()
+    env.pool = [MarketOffer(offer_id=900, url="")]
+    env.copy_errors[900] = ServiceError("Не вдалося прочитати кількість товару", 422)
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1)
+    env.make_due(pub)
+    env.run(FakeClient({70: [GONE]}))
+    note = env.publication(pub).replacement_note
+    assert "#900" in note and "кількість товару" in note
+
+    # The refused offer is no longer offered; the stored reason still says why.
+    env.pool = []
+    env.make_due(pub)
+    env.run(FakeClient({70: [GONE]}))
+    note = env.publication(pub).replacement_note
+    assert "не лишилося" in note and "#900" in note
+    assert env.deleted == [] and env.published == []
+
+
+def test_api_shows_why_a_copy_was_not_replaced(client, api_session_factory, catalog):
+    with api_session_factory() as db:
+        add_copy(db, 70, 1001, catalog["active"], original_state="gone",
+                 replacement_note="у категорії немає нових лотів конкурентів для заміни")
+    gone = client.get("/api/original-watch").json()["gone"]
+    assert gone[0]["replacement_note"] == "у категорії немає нових лотів конкурентів для заміни"
+
+
+def test_notifications_can_be_switched_off_but_are_on_by_default(env, client):
+    env.setup()
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1, original_state="suspect")
+    status = client.get("/api/original-watch").json()
+    assert status["notify_original_gone"] is True and status["notify_replaced"] is True
+
+    env.make_due(pub)
+    env.run(FakeClient({70: [GONE]}))
+    assert any("зник" in n for n in env.notes) and any("Замінено" in n for n in env.notes)
+
+    saved = client.put("/api/original-watch/notifications",
+                       json={"notify_original_gone": False, "notify_replaced": False}).json()
+    assert saved["notify_original_gone"] is False and saved["notify_replaced"] is False
+
+    env.notes.clear()
+    with env.factory() as db:
+        other = add_copy(db, 71, 1002, env.catalog["active"], original_gone_checks=1, original_state="suspect")
+    env.make_due(other)
+    result = env.run(FakeClient({71: [GONE]}))
+    assert result.replaced == 1 and env.notes == []  # still replaced, just silent

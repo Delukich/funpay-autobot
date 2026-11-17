@@ -6,12 +6,15 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from jinja2 import pass_context
 
 from app.api.auto_copy import router as auto_copy_router
 from app.api.categories import router as categories_router
 from app.api.drafts import router as drafts_router
+from app.api.language import router as language_router
 from app.api.market import router as market_router
 from app.api.original_watch import router as original_watch_router
 from app.api.originals import router as originals_router
@@ -22,10 +25,12 @@ from app.api.settings import router as settings_router
 from app.api.templates import router as templates_router
 from app.core.config import settings
 from app.core.errors import ServiceError
+from app.core.i18n import LANGUAGE_NAMES, SUPPORTED_LANGUAGES, catalog_for_browser, translate
 from app.jobs.auto_copy import auto_copy_loop
 from app.jobs.monitor import monitor_loop
 from app.jobs.original_watch import original_watch_loop
 from app.jobs.runner import publication_worker_loop
+from app.services.language import LANGUAGE_COOKIE, request_language
 from app.telegram import main as telegram_bot
 
 # Uvicorn configures only its own loggers; show the application's INFO
@@ -66,14 +71,31 @@ BASE_DIR = Path(__file__).resolve().parent
 
 app = FastAPI(
     title="FunPay AutoBot",
-    description="Панель керування автоматизацією оголошень",
+    description="Control panel for marketplace listing automation",
     version="0.1.0",
     lifespan=lifespan,
 )
 
+
+def language_of(request: Request) -> str:
+    """Language of this request: cookie, saved choice, browser preference."""
+    return request_language(request.cookies.get(LANGUAGE_COOKIE), request.headers.get("accept-language"))
+
+
 @app.exception_handler(ServiceError)
 async def service_error_handler(request: Request, error: ServiceError):
-    return JSONResponse(status_code=error.status_code, content={"detail": error.message})
+    return JSONResponse(
+        status_code=error.status_code,
+        content={"detail": translate(error.message, language_of(request))},
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error_handler(request: Request, error: StarletteHTTPException):
+    detail = error.detail
+    if isinstance(detail, str):
+        detail = translate(detail, language_of(request))
+    return JSONResponse(status_code=error.status_code, content={"detail": detail}, headers=error.headers)
 
 
 @app.exception_handler(SQLAlchemyError)
@@ -81,13 +103,14 @@ async def database_error_handler(request: Request, error: SQLAlchemyError):
     logging.getLogger("app.db").exception("Database error", exc_info=error)
     return JSONResponse(
         status_code=500,
-        content={"detail": "Помилка бази даних. Спробуй ще раз."},
+        content={"detail": translate("Помилка бази даних. Спробуй ще раз.", language_of(request))},
     )
 
 
 app.include_router(products_router)
 app.include_router(categories_router)
 app.include_router(settings_router)
+app.include_router(language_router)
 app.include_router(drafts_router)
 app.include_router(publications_router)
 app.include_router(templates_router)
@@ -135,12 +158,51 @@ def price_context() -> dict:
 templates.env.globals["price_context"] = price_context
 
 
+@pass_context
+def _translate_in_template(context, text: str, *args) -> str:
+    """{{ _("Ukrainian text", arg0, arg1) }} in a template."""
+    return translate(text, context.get("lang"), *args)
+
+
+templates.env.globals["_"] = _translate_in_template
+templates.env.globals["language_names"] = LANGUAGE_NAMES
+
+
 def render_page(request: Request, name: str, active_page: str, **context):
+    language = language_of(request)
     return templates.TemplateResponse(
         request=request,
         name=name,
-        context={"active_page": active_page, **context},
+        context={
+            "active_page": active_page,
+            "lang": language,
+            "i18n_url": i18n_script_url(language),
+            **context,
+        },
     )
+
+
+def i18n_script_url(language: str) -> str:
+    """The script with the browser translations; the version changes with the catalog files."""
+    from app.core.i18n import CATALOG_DIR
+
+    stamp = 0
+    for path in (CATALOG_DIR / language).glob("*.json") if language != "uk" else []:
+        stamp = max(stamp, int(path.stat().st_mtime))
+    return f"/i18n.js?lang={language}&v={stamp}"
+
+
+@app.get("/i18n.js", include_in_schema=False)
+def i18n_script(lang: str = "uk"):
+    """Translations for texts that scripts build in the browser."""
+    import json
+
+    from fastapi.responses import Response
+
+    language = lang if lang in SUPPORTED_LANGUAGES else "uk"
+    payload = {"lang": language, "messages": catalog_for_browser(language)}
+    body = "window.I18N = " + json.dumps(payload, ensure_ascii=False) + ";"
+    return Response(body, media_type="text/javascript", headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)

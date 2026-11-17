@@ -19,6 +19,11 @@ class Account:
         return SimpleNamespace(user_id=value, authenticated=value > 0)
 
 
+@pytest.fixture(autouse=True)
+def no_confirmation_delay(monkeypatch):
+    monkeypatch.setattr(fs, "CONFIRM_DELAY_SECONDS", 0)
+
+
 def test_logged_in_result_is_cached():
     client = Account([555])
     assert fs.ensure(client) is True and fs.ensure(client) is True
@@ -27,10 +32,10 @@ def test_logged_in_result_is_cached():
 
 
 def test_logged_out_is_reported_once_and_rechecked_after_a_minute(monkeypatch):
-    client, alerts = Account([0, 0, 777]), []
+    client, alerts = Account([0] * 6 + [777]), []  # each round asks three times
     assert fs.ensure(client, alerts.append) is False
     assert fs.ensure(client, alerts.append) is False  # cached, no new request
-    assert client.calls == 1 and len(alerts) == 1 and "golden_key" in alerts[0]
+    assert client.calls == 3 and len(alerts) == 1 and "golden_key" in alerts[0]
     assert fs.status()["ok"] is False and "FUNPAY_GOLDEN_KEY" in fs.status()["message"]
 
     clock = {"now": fs.time.monotonic()}
@@ -115,3 +120,10 @@ def test_replacement_is_refused_when_logged_out(api_session_factory, catalog, mo
         result = ow.run_pass(db, LoggedOut({70: [GONE]}), lambda text: None, sleep=lambda s: None)
     assert deleted == [] and result.replaced == 0
     assert any("сесія FunPay недійсна" in note for note in result.notes)
+
+
+def test_a_single_logged_out_page_is_not_an_alert():
+    client, alerts = Account([0, 555]), []  # FunPay once served the anonymous page
+    assert fs.ensure(client, alerts.append) is True
+    assert alerts == [] and fs.status()["ok"] is True
+    assert client.calls == 2

@@ -1,71 +1,73 @@
 {% extends "base.html" %}
 
-{% block title %}Товари{% endblock %}
+{% block title %}{{ _("Товари") }}{% endblock %}
 
 {% block content %}
-<section class="panel">
-  <h2 id="form-heading">Новий товар</h2>
+<details id="product-form-box" class="panel panel-collapsible">
+  <summary><h2 id="form-heading">{{ _("Новий товар") }}</h2>
+    <span class="summary-hint">{{ _("собівартість, ціна і категорія") }}</span></summary>
 
   <form id="product-form" class="form-grid">
     <div class="field">
-      <label for="name">Назва</label>
+      <label for="name">{{ _("Назва") }}</label>
       <input id="name" name="name" maxlength="200" required />
     </div>
 
     <div class="field">
-      <label for="currency">Валюта</label>
+      <label for="currency">{{ _("Валюта") }}</label>
       <input id="currency" name="currency" value="USD" maxlength="10" required />
     </div>
 
     <div class="field">
-      <label for="purchase-cost">Собівартість</label>
+      <label for="purchase-cost">{{ _("Собівартість") }}</label>
       <input id="purchase-cost" name="purchase_cost" type="number" min="0" step="0.01" />
     </div>
 
     <div class="field">
-      <label for="sale-price">Ціна продажу</label>
+      <label for="sale-price">{{ _("Ціна продажу") }}</label>
       <input id="sale-price" name="sale_price" type="number" min="0" step="0.01" />
     </div>
 
     <div class="field span-all">
-      <label for="description">Опис</label>
+      <label for="description">{{ _("Опис") }}</label>
       <textarea id="description" name="description"></textarea>
     </div>
 
     <div class="field span-all">
-      <label for="category-search">Категорія FunPay за замовчуванням</label>
+      <label for="category-search">{{ _("Категорія FunPay за замовчуванням") }}</label>
       <div class="category-picker" id="category-picker">
         <div class="category-picker-selected" hidden></div>
         <input
           id="category-search"
           class="category-picker-input"
           type="search"
-          placeholder="Почни вводити назву гри або категорії..."
+          placeholder="{{ _("Почни вводити назву гри або категорії...") }}"
         />
         <ul class="category-picker-results" hidden></ul>
       </div>
-      <p class="field-hint">Підставляється в нові чернетки цього товару.</p>
+      <p class="field-hint">{{ _("Підставляється в нові чернетки цього товару.") }}</p>
     </div>
 
     <div class="actions">
-      <button id="save-button" class="btn-primary" type="submit">Зберегти товар</button>
-      <button id="cancel-button" type="button" hidden>Скасувати редагування</button>
+      <button id="save-button" class="btn-primary" type="submit">{{ _("Зберегти товар") }}</button>
+      <button id="cancel-button" type="button" hidden>{{ _("Скасувати редагування") }}</button>
     </div>
   </form>
 
   <p id="message" class="message" role="status" aria-live="polite"></p>
-</section>
+</details>
 
 <section class="panel">
-  <h2>Список товарів</h2>
+  <h2>{{ _("Список товарів") }}</h2>
+  <p id="list-message" class="message" role="status"></p>
 
   <div class="toolbar">
     <div class="field">
-      <label for="status-filter">Показати</label>
+      <label for="status-filter">{{ _("Показати") }}</label>
       <select id="status-filter">
-        <option value="">Усі товари</option>
-        <option value="true">Лише активні</option>
-        <option value="false">Лише неактивні</option>
+        <option value="">{{ _("Усі товари") }}</option>
+        <option value="true">{{ _("Лише активні") }}</option>
+        <option value="false">{{ _("Лише неактивні") }}</option>
       </select>
     </div>
   </div>
@@ -77,19 +79,19 @@
       <thead>
         <tr>
           <th>ID</th>
-          <th>Назва</th>
-          <th>Собівартість</th>
-          <th>Ціна</th>
-          <th>Комісія</th>
-          <th>Прибуток</th>
-          <th>Рентабельність</th>
-          <th>Категорія FunPay</th>
-          <th>Статус</th>
-          <th>Дії</th>
+          <th>{{ _("Назва") }}</th>
+          <th>{{ _("Собівартість") }}</th>
+          <th>{{ _("Ціна") }}</th>
+          <th>{{ _("Комісія") }}</th>
+          <th>{{ _("Прибуток") }}</th>
+          <th>{{ _("Рентабельність") }}</th>
+          <th>{{ _("Категорія FunPay") }}</th>
+          <th>{{ _("Статус") }}</th>
+          <th>{{ _("Дії") }}</th>
         </tr>
       </thead>
       <tbody id="products-list">
-        <tr><td colspan="10">Завантаження...</td></tr>
+        <tr><td colspan="10">{{ _("Завантаження...") }}</td></tr>
       </tbody>
     </table>
   </div>
@@ -103,6 +105,8 @@
   const form = document.getElementById("product-form");
   const list = document.getElementById("products-list");
   const message = document.getElementById("message");
+  const listMessage = document.getElementById("list-message");
+  const formBox = document.getElementById("product-form-box");
   const statusFilter = document.getElementById("status-filter");
   const formHeading = document.getElementById("form-heading");
   const saveButton = document.getElementById("save-button");
@@ -153,6 +157,7 @@
     saveButton.textContent = "Зберегти зміни";
     cancelButton.hidden = false;
     setMessage(message, "");
+    formBox.open = true;
     form.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -166,10 +171,10 @@
         method: "PATCH",
         body: { is_active: !product.is_active },
       });
-      setMessage(message, `Статус товару «${product.name}» змінено.`, "success");
+      setMessage(listMessage, `Статус товару «${product.name}» змінено.`, "success");
       await loadProducts();
     } catch (error) {
-      setMessage(message, error.message, "error");
+      setMessage(listMessage, error.message, "error");
       button.disabled = false;
     }
   }
@@ -181,10 +186,10 @@
     try {
       await requestJson(`/api/products/${product.id}`, { method: "DELETE" });
       if (editingProductId === product.id) resetForm();
-      setMessage(message, `Товар «${product.name}» видалено.`, "success");
+      setMessage(listMessage, `Товар «${product.name}» видалено.`, "success");
       await loadProducts();
     } catch (error) {
-      setMessage(message, error.message, "error");
+      setMessage(listMessage, error.message, "error");
       button.disabled = false;
     }
   }
@@ -240,6 +245,7 @@
     }
 
     if (!products.length) {
+      formBox.open = true;
       showRowMessage("Товарів поки немає.");
       return;
     }
@@ -286,11 +292,11 @@
   });
 
   statusFilter.addEventListener("change", () => {
-    loadProducts().catch((error) => setMessage(message, error.message, "error"));
+    loadProducts().catch((error) => setMessage(listMessage, error.message, "error"));
   });
 
   loadProducts().catch((error) => {
-    setMessage(message, error.message, "error");
+    setMessage(listMessage, error.message, "error");
     showRowMessage("Не вдалося завантажити товари.");
   });
 </script>

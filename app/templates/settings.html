@@ -1,95 +1,102 @@
 {% extends "base.html" %}
 
-{% block title %}Налаштування{% endblock %}
+{% block title %}{{ _("Налаштування") }}{% endblock %}
 
 {% block content %}
 <section class="panel panel-narrow">
-  <h2>Підключення до FunPay</h2>
+  <h2>{{ _("Підключення до FunPay") }}</h2>
 
   <div class="kv-row">
-    <span>Стан підключення</span>
-    <span id="funpay-badge" class="badge">Не перевірено</span>
+    <span>{{ _("Стан підключення") }}</span>
+    <span id="funpay-badge" class="badge">{{ _("Не перевірено") }}</span>
   </div>
   <div id="funpay-details" hidden>
     <div class="kv-row">
-      <span>ID акаунта</span>
+      <span>{{ _("ID акаунта") }}</span>
       <strong id="funpay-user-id">—</strong>
     </div>
     <div class="kv-row">
-      <span>Мова</span>
+      <span>{{ _("Мова") }}</span>
       <strong id="funpay-locale">—</strong>
     </div>
   </div>
 
   <p id="funpay-message" class="message" role="status">
-    Натисни кнопку, щоб перевірити підключення.
+    {{ _("Натисни кнопку, щоб перевірити підключення.") }}
   </p>
-  <button id="check-funpay" type="button">Перевірити з'єднання</button>
+  <button id="check-funpay" type="button">{{ _("Перевірити з'єднання") }}</button>
 </section>
 
 <section class="panel panel-narrow">
-  <h2>Автоматична робота</h2>
+  <h2>{{ _("Автоматична робота") }}</h2>
   <div class="kv-row">
-    <span><a href="/auto-copy">Автокопіювання</a></span>
+    <span><a href="/auto-copy">{{ _("Автокопіювання") }}</a></span>
     <span id="bg-auto-copy" class="badge">—</span>
   </div>
   <div class="kv-row">
-    <span>Фонова публікація черги (PUBLICATION_WORKER_ENABLED у .env)</span>
+    <span>{{ _("Фонова публікація черги (PUBLICATION_WORKER_ENABLED у .env)") }}</span>
     <span id="bg-worker" class="badge">—</span>
   </div>
   <div class="kv-row">
-    <span>Моніторинг лотів і продажів (MONITOR_ENABLED у .env)</span>
+    <span>{{ _("Моніторинг лотів і продажів (MONITOR_ENABLED у .env)") }}</span>
     <span id="bg-monitor" class="badge">—</span>
   </div>
   <div class="kv-row">
-    <span>Пауза між лотами і денний ліміт (<a href="/auto-copy">змінити</a>)</span>
+    <span>{{ _("Пауза між лотами і денний ліміт (") }}<a href="/auto-copy">{{ _("змінити") }}</a>)</span>
     <span id="bg-pacing" class="badge">—</span>
   </div>
-  <p class="field-hint">Зміни в .env діють після перезапуску.</p>
+  <p class="field-hint">{{ _("Зміни в .env діють після перезапуску.") }}</p>
 </section>
 
 <section class="panel panel-narrow" id="original-watch">
-  <h2>Контроль оригіналів</h2>
-  <p class="muted">Що робити, коли лот конкурента, з якого зроблено копію, зникає.
-    Перевірка — приблизно раз на <span id="ow-interval">60</span> хв.</p>
+  <h2>{{ _("Контроль оригіналів") }}</h2>
+  <p class="muted">{{ _("Що робити, коли лот конкурента, з якого зроблено копію, зникає. Перевірка — приблизно раз на") }} <span id="ow-interval">60</span> {{ _("хв.") }}</p>
   <div class="field">
-    <label for="ow-mode">Коли оригінал зник</label>
+    <label for="ow-mode">{{ _("Коли оригінал зник") }}</label>
     <select id="ow-mode">
-      <option value="off">Нічого не робити (вимкнено)</option>
-      <option value="notify">Лише сповістити в Telegram</option>
-      <option value="replace">Видалити мій лот і замінити новим із категорії</option>
+      <option value="off">{{ _("Нічого не робити (вимкнено)") }}</option>
+      <option value="notify">{{ _("Лише сповістити в Telegram") }}</option>
+      <option value="replace">{{ _("Видалити мій лот і замінити новим із категорії") }}</option>
     </select>
     <p id="ow-hint" class="field-hint"></p>
   </div>
-  <div class="kv-row"><span>Під контролем копій</span><strong id="ow-watched">—</strong></div>
-  <div class="kv-row"><span>Оригінал на місці</span><strong id="ow-alive">—</strong></div>
-  <div class="kv-row"><span>Оригінал зник</span><strong id="ow-gone">—</strong></div>
-  <div class="kv-row"><span>Замінено досі</span><strong id="ow-replaced">—</strong></div>
+  <fieldset id="ow-notify" class="field">
+    <legend>{{ _("Сповіщення в Telegram") }}</legend>
+    <label class="check"><input id="ow-notify-gone" type="checkbox" checked />
+      {{ _("Коли оригінал зник") }}</label>
+    <label class="check"><input id="ow-notify-replaced" type="checkbox" checked />
+      {{ _("Коли лот замінено (старий видалено)") }}</label>
+    <p id="ow-notify-restart" class="field-hint" hidden>{{ _("Перезапусти сервер, щоб змінювати ці налаштування.") }}</p>
+  </fieldset>
+  <div class="kv-row"><span>{{ _("Під контролем копій") }}</span><strong id="ow-watched">—</strong></div>
+  <div class="kv-row"><span>{{ _("Оригінал на місці") }}</span><strong id="ow-alive">—</strong></div>
+  <div class="kv-row"><span>{{ _("Оригінал зник") }}</span><strong id="ow-gone">—</strong></div>
+  <div class="kv-row"><span>{{ _("Замінено досі") }}</span><strong id="ow-replaced">—</strong></div>
   <div id="ow-lists"></div>
   <div class="actions">
-    <button id="ow-run" type="button">Перевірити зараз</button>
+    <button id="ow-run" type="button">{{ _("Перевірити зараз") }}</button>
   </div>
   <p id="ow-message" class="message" role="status"></p>
 </section>
 
 <section class="panel panel-narrow">
   <h2>Telegram</h2>
-  <p class="muted">Токен і ID чату — у .env (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID).</p>
+  <p class="muted">{{ _("Токен і ID чату — у .env (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID).") }}</p>
   <div class="kv-row">
-    <span>Стан</span>
+    <span>{{ _("Стан") }}</span>
     <span id="telegram-badge" class="badge">—</span>
   </div>
   <p id="telegram-message" class="message" role="status"></p>
-  <button id="telegram-test" type="button">Надіслати тестове повідомлення</button>
+  <button id="telegram-test" type="button">{{ _("Надіслати тестове повідомлення") }}</button>
 </section>
 
 <section class="panel panel-narrow">
-  <h2>Комісія платформи</h2>
-  <p class="muted">Використовується для розрахунку прибутку товарів.</p>
+  <h2>{{ _("Комісія платформи") }}</h2>
+  <p class="muted">{{ _("Використовується для розрахунку прибутку товарів.") }}</p>
 
   <form id="commission-form" class="form-grid">
     <div class="field">
-      <label for="commission-percent">Комісія, %</label>
+      <label for="commission-percent">{{ _("Комісія, %") }}</label>
       <input
         id="commission-percent"
         type="number"
@@ -100,31 +107,31 @@
       />
     </div>
     <div class="actions">
-      <button type="submit">Зберегти комісію</button>
+      <button type="submit">{{ _("Зберегти комісію") }}</button>
     </div>
   </form>
   <p id="commission-message" class="message" role="status"></p>
 </section>
 
 <section class="panel panel-narrow">
-  <h2>Категорії FunPay</h2>
-  <p class="muted">Список ігор і категорій FunPay для пошуку в програмі.</p>
+  <h2>{{ _("Категорії FunPay") }}</h2>
+  <p class="muted">{{ _("Список ігор і категорій FunPay для пошуку в програмі.") }}</p>
 
   <div class="kv-row">
-    <span>Ігор</span>
+    <span>{{ _("Ігор") }}</span>
     <strong id="catalog-games">—</strong>
   </div>
   <div class="kv-row">
-    <span>Підкатегорій</span>
+    <span>{{ _("Підкатегорій") }}</span>
     <strong id="catalog-subcategories">—</strong>
   </div>
   <div class="kv-row">
-    <span>Остання синхронізація</span>
+    <span>{{ _("Остання синхронізація") }}</span>
     <strong id="catalog-synced-at">—</strong>
   </div>
 
   <p id="catalog-message" class="message" role="status"></p>
-  <button id="sync-catalog" type="button">Синхронізувати каталог</button>
+  <button id="sync-catalog" type="button">{{ _("Синхронізувати каталог") }}</button>
 </section>
 {% endblock %}
 
@@ -199,9 +206,8 @@
       const data = await requestJson("/api/categories/sync", { method: "POST" });
       setMessage(
         catalogMessage,
-        `Готово: ${data.games} ігор, ${data.subcategories} підкатегорій. ` +
-          `Нових записів: ${data.created}, оновлено: ${data.updated}, ` +
-          `стали недоступними: ${data.deactivated}.`,
+        t("Готово: {0} ігор, {1} підкатегорій. Нових записів: {2}, оновлено: {3}, стали недоступними: {4}.",
+          data.games, data.subcategories, data.created, data.updated, data.deactivated),
         "success",
       );
       await loadCatalogStats();
@@ -284,8 +290,8 @@
       };
       show("bg-auto-copy", data.auto_copy, "увімкнено");
       const pacing = document.getElementById("bg-pacing");
-      pacing.textContent = `${data.pacing.min_delay_seconds}–${data.pacing.max_delay_seconds} с · ` +
-        (data.pacing.daily_limit ? `до ${data.pacing.daily_limit} за 24 год` : "без денного ліміту");
+      pacing.textContent = t("{0}–{1} с", data.pacing.min_delay_seconds, data.pacing.max_delay_seconds) + " · " +
+        (data.pacing.daily_limit ? t("до {0} за 24 год", data.pacing.daily_limit) : t("без денного ліміту"));
       show("bg-worker", data.publication_worker, "увімкнено");
       show("bg-monitor", data.monitor, `кожні ${data.monitor_interval_minutes} хв`);
     } catch (error) {
@@ -299,9 +305,7 @@
   const OW_HINTS = {
     off: "Оригінали не перевіряються.",
     notify: "Про зниклий оригінал прийде сповіщення в Telegram, лот лишається. Telegram має бути налаштований.",
-    replace: "Бот копіює новий лот конкурента з тієї ж категорії (за критеріями з автокопіювання, " +
-      "якщо категорія там є, інакше — за фільтром «Ринку»), публікує його з паузами й денним лімітом " +
-      "і лише після цього видаляє твій старий лот. Якщо скопіювати не вдалося — старий лишається.",
+    replace: "Бот копіює новий лот конкурента з тієї ж категорії (за критеріями з автокопіювання, якщо категорія там є, інакше — за фільтром «Ринку»), публікує його з паузами й денним лімітом і лише після цього видаляє твій старий лот. Якщо скопіювати не вдалося — старий лишається.",
   };
   let owState = null;
 
@@ -317,6 +321,11 @@
           ? el("span", {}, " → новий ",
               el("a", { href: `https://funpay.com/lots/offer?id=${item.replaced_by_offer_id}`,
                 target: "_blank", rel: "noopener noreferrer" }, `#${item.replaced_by_offer_id}`))
+          : "",
+        item.replacement_note
+          ? el("span", { className: "cell-note" },
+              t("Чому не замінено: {0}", t(item.replacement_note)),
+              item.replacement_note_at ? ` (${formatDate(item.replacement_note_at)})` : "")
           : "")));
   }
 
@@ -327,13 +336,22 @@
     let hint = OW_HINTS[data.mode];
     document.getElementById("ow-hint").textContent = hint;
     document.getElementById("ow-watched").textContent = data.counts.watched +
-      (data.counts.unchecked ? ` (${data.counts.unchecked} ще не перевірено)` : "");
+      (data.counts.unchecked ? " " + t("({0} ще не перевірено)", data.counts.unchecked) : "");
     document.getElementById("ow-alive").textContent = data.counts.alive;
     document.getElementById("ow-gone").textContent =
-      `${data.counts.gone}` + (data.counts.suspect ? ` (+${data.counts.suspect} перевіряється)` : "");
+      `${data.counts.gone}` + (data.counts.suspect ? " " + t("(+{0} перевіряється)", data.counts.suspect) : "");
     document.getElementById("ow-replaced").textContent = data.counts.replaced;
     document.getElementById("ow-lists").replaceChildren(
       ...[owList("Копії, чий оригінал зник:", data.gone), owList("Останні заміни:", data.replaced)].filter(Boolean));
+    // Notifications are on unless explicitly switched off. A server started
+    // before this setting existed does not report it: show the default and
+    // do not offer a switch it cannot save.
+    const notifySupported = "notify_replaced" in data;
+    document.getElementById("ow-notify-gone").checked = data.notify_original_gone !== false;
+    document.getElementById("ow-notify-replaced").checked = data.notify_replaced !== false;
+    for (const box of document.querySelectorAll("#ow-notify input")) box.disabled = !notifySupported;
+    document.getElementById("ow-notify-restart").hidden = notifySupported;
+    document.getElementById("ow-notify").hidden = data.mode === "off";
     document.getElementById("ow-run").disabled = data.mode === "off" || !data.funpay_configured;
   }
 
@@ -346,11 +364,29 @@
     }
   }
 
+  for (const box of document.querySelectorAll("#ow-notify input")) {
+    box.addEventListener("change", async () => {
+      try {
+        owState = await requestJson("/api/original-watch/notifications", {
+          method: "PUT",
+          body: {
+            notify_original_gone: document.getElementById("ow-notify-gone").checked,
+            notify_replaced: document.getElementById("ow-notify-replaced").checked,
+          },
+        });
+        renderOriginalWatch();
+        setMessage(owMessage, "Збережено.", "success");
+      } catch (error) {
+        renderOriginalWatch();
+        setMessage(owMessage, error.message, "error");
+      }
+    });
+  }
+
   owMode.addEventListener("change", async () => {
     const mode = owMode.value;
     if (mode === "replace" && !confirm(
-      "Увімкнути автоматичну заміну? Коли оригінал зникне, бот опублікує нову копію з тієї ж " +
-      "категорії і після цього ВИДАЛИТЬ твій старий лот на FunPay. Видалення не можна скасувати.")) {
+      "Увімкнути автоматичну заміну? Коли оригінал зникне, бот опублікує нову копію з тієї ж категорії і після цього ВИДАЛИТЬ твій старий лот на FunPay. Видалення не можна скасувати.")) {
       owMode.value = owState.mode;
       return;
     }
@@ -372,12 +408,13 @@
     setMessage(owMessage, "Перевіряю оригінали на FunPay…");
     try {
       const result = await requestJson("/api/original-watch/run", { method: "POST" });
-      const parts = [`перевірено ${result.checked}`, `на місці ${result.alive}`];
-      if (result.suspect) parts.push(`під сумнівом ${result.suspect}`);
-      if (result.gone) parts.push(`зникло ${result.gone}`);
-      if (result.replaced) parts.push(`замінено ${result.replaced}`);
-      if (result.unknown) parts.push(`не вдалося перевірити ${result.unknown}`);
-      setMessage(owMessage, `${parts.join(", ")}.${result.notes.length ? " " + result.notes.join("; ") + "." : ""}`,
+      const parts = [t("перевірено {0}", result.checked), t("на місці {0}", result.alive)];
+      if (result.suspect) parts.push(t("під сумнівом {0}", result.suspect));
+      if (result.gone) parts.push(t("зникло {0}", result.gone));
+      if (result.replaced) parts.push(t("замінено {0}", result.replaced));
+      if (result.unknown) parts.push(t("не вдалося перевірити {0}", result.unknown));
+      const notes = result.notes.map((note) => t(note));
+      setMessage(owMessage, `${parts.join(", ")}.${notes.length ? " " + notes.join("; ") + "." : ""}`,
         result.anomaly || result.rate_limited ? "error" : "success");
       await loadOriginalWatch();
     } catch (error) {

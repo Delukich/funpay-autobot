@@ -77,6 +77,9 @@ class Publication(Base):
     # The new offer published in its place (recorded before the old one is
     # deleted, so a retry never publishes a second replacement).
     replaced_by_offer_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Why the last replacement attempt did not finish (cleared once it does).
+    replacement_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    replacement_note_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Own offer IDs present before an uncertain competitor-copy save attempt.
     source_offer_snapshot: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
     funpay_node_id: Mapped[int | None] = mapped_column(nullable=True)

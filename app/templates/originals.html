@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 
-{% block title %}Знайти оригінал{% endblock %}
+{% block title %}{{ _("Знайти оригінал") }}{% endblock %}
 
 {% block content %}
 <section class="panel" id="find-original">
-  <p class="muted">Встав назву проданого лота — знайду, з якого лота конкурента його скопійовано.</p>
+  <p class="muted">{{ _("Встав назву проданого лота — знайду, з якого лота конкурента його скопійовано.") }}</p>
   <form id="original-form" class="search-row">
     <input id="original-query" type="search" maxlength="500"
-           placeholder="Назва лота з FunPay" required />
-    <button type="submit" class="btn-primary">Знайти</button>
+           placeholder="{{ _("Назва лота з FunPay") }}" required />
+    <button type="submit" class="btn-primary">{{ _("Знайти") }}</button>
   </form>
   <p id="original-message" class="message" role="status"></p>
   <div id="original-results" class="original-list"></div>

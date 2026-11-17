@@ -1,113 +1,109 @@
 {% extends "base.html" %}
 
-{% block title %}Автокопіювання{% endblock %}
+{% block title %}{{ _("Автокопіювання") }}{% endblock %}
 
 {% block content %}
 <section class="panel">
-  <h2>Керування</h2>
+  <h2>{{ _("Керування") }}</h2>
   <details class="pacing-box howto">
-  <summary>Як це працює</summary>
+  <summary>{{ _("Як це працює") }}</summary>
   <ol class="steps">
-    <li><strong>Додай категорію</strong> і задай, скільки копій там опублікувати.</li>
-    <li><strong>Налаштуй критерії</strong>: які лоти конкурентів підходять (рейтинг, відгуки, ціна…)
-      і в якому порядку їх брати. Кнопка «Що буде скопійовано» покаже конкретні лоти.</li>
-    <li><strong>Увімкни автокопіювання.</strong> Бот іде по черзі категорій зверху вниз, публікує
-      по одному лоту з випадковою паузою і переходить далі, коли ціль досягнута або FunPay
-      не дає створювати лоти.</li>
+    <li><strong>{{ _("Додай категорію") }}</strong> {{ _("і задай, скільки копій там опублікувати.") }}</li>
+    <li><strong>{{ _("Налаштуй критерії") }}</strong>{{ _(": які лоти конкурентів підходять (рейтинг, відгуки, ціна…) і в якому порядку їх брати. Кнопка «Що буде скопійовано» покаже конкретні лоти.") }}</li>
+    <li><strong>{{ _("Увімкни автокопіювання.") }}</strong> {{ _("Бот іде по черзі категорій зверху вниз, публікує по одному лоту з випадковою паузою і переходить далі, коли ціль досягнута або FunPay не дає створювати лоти.") }}</li>
   </ol>
   </details>
 
   <div class="stat-grid">
-    <div class="stat"><span>Автокопіювання</span><strong id="state-enabled">—</strong></div>
-    <div class="stat"><span>Опубліковано за 24 год</span><strong id="state-today">—</strong></div>
-    <div class="stat"><span>Наступна публікація</span><strong id="state-wait">—</strong></div>
-    <div class="stat"><span>Пауза між лотами</span><strong id="state-delay">—</strong></div>
-    <div class="stat"><span>Ціна копії</span><strong id="state-multiplier">—</strong></div>
+    <div class="stat"><span>{{ _("Автокопіювання") }}</span><strong id="state-enabled">—</strong></div>
+    <div class="stat"><span>{{ _("Опубліковано за 24 год") }}</span><strong id="state-today">—</strong></div>
+    <div class="stat"><span>{{ _("Наступна публікація") }}</span><strong id="state-wait">—</strong></div>
+    <div class="stat"><span>{{ _("Пауза між лотами") }}</span><strong id="state-delay">—</strong></div>
+    <div class="stat"><span>{{ _("Ціна копії") }}</span><strong id="state-multiplier">—</strong></div>
   </div>
   <div class="actions">
-    <button id="toggle-button" type="button" class="btn-primary">Увімкнути</button>
-    <button id="refresh-button" type="button">Оновити</button>
+    <button id="toggle-button" type="button" class="btn-primary">{{ _("Увімкнути") }}</button>
+    <button id="refresh-button" type="button">{{ _("Оновити") }}</button>
   </div>
   <p id="state-message" class="message" role="status"></p>
 
   <details id="pacing-box" class="pacing-box">
-    <summary>Пауза між лотами і денний ліміт</summary>
-    <p class="field-hint">Діє на всі публікації. Пауза щоразу випадкова в цих межах.</p>
+    <summary>{{ _("Пауза між лотами і денний ліміт") }}</summary>
+    <p class="field-hint">{{ _("Діє на всі публікації. Пауза щоразу випадкова в цих межах.") }}</p>
     <form id="pacing-form" class="form-grid">
       <div class="field">
-        <label for="pacing-min">Пауза від, секунд</label>
+        <label for="pacing-min">{{ _("Пауза від, секунд") }}</label>
         <input id="pacing-min" type="number" min="0" max="86400" step="1" required />
       </div>
       <div class="field">
-        <label for="pacing-max">Пауза до, секунд</label>
+        <label for="pacing-max">{{ _("Пауза до, секунд") }}</label>
         <input id="pacing-max" type="number" min="0" max="86400" step="1" required />
       </div>
       <div class="field">
-        <label for="pacing-daily">Не більше лотів за 24 години</label>
+        <label for="pacing-daily">{{ _("Не більше лотів за 24 години") }}</label>
         <input id="pacing-daily" type="number" min="0" max="10000" step="1" required />
-        <p class="field-hint">0 — без ліміту.</p>
+        <p class="field-hint">{{ _("0 — без ліміту.") }}</p>
       </div>
       <div class="actions span-all">
-        <button type="submit" class="btn-primary">Зберегти</button>
-        <button id="pacing-reset" type="button">Скинути</button>
+        <button type="submit" class="btn-primary">{{ _("Зберегти") }}</button>
+        <button id="pacing-reset" type="button">{{ _("Скинути") }}</button>
       </div>
     </form>
     <p id="pacing-message" class="message" role="status"></p>
   </details>
 
   <details id="multiplier-box" class="pacing-box">
-    <summary>Ціна копій (множник)</summary>
-    <p class="field-hint">Ціна для покупця = ціна конкурента × множник. Комісію FunPay враховано;
-      уже опубліковані лоти не змінюються.</p>
+    <summary>{{ _("Ціна копій (множник)") }}</summary>
+    <p class="field-hint">{{ _("Ціна для покупця = ціна конкурента × множник. Комісію FunPay враховано; уже опубліковані лоти не змінюються.") }}</p>
     <form id="multiplier-form" class="form-grid">
       <div class="field">
-        <label for="multiplier-input">Множник</label>
+        <label for="multiplier-input">{{ _("Множник") }}</label>
         <input id="multiplier-input" type="number" min="0.5" max="5" step="0.01" required />
         <p id="multiplier-example" class="field-hint"></p>
       </div>
       <div class="actions span-all">
-        <button type="submit" class="btn-primary">Зберегти</button>
+        <button type="submit" class="btn-primary">{{ _("Зберегти") }}</button>
       </div>
     </form>
     <p id="multiplier-message" class="message" role="status"></p>
   </details>
 
   <details id="common-box" class="pacing-box">
-    <summary>Загальні критерії (для всіх категорій)</summary>
-    <p class="field-hint">Діють для всіх категорій без власних критеріїв.</p>
+    <summary>{{ _("Загальні критерії (для всіх категорій)") }}</summary>
+    <p class="field-hint">{{ _("Діють для всіх категорій без власних критеріїв.") }}</p>
     <p id="common-summary" class="queue-criteria common-summary"></p>
     <div id="common-criteria"></div>
     <div class="actions common-actions">
-      <button id="common-save" type="button" class="btn-primary">Зберегти загальні критерії</button>
+      <button id="common-save" type="button" class="btn-primary">{{ _("Зберегти загальні критерії") }}</button>
     </div>
     <p id="common-message" class="message" role="status"></p>
   </details>
 </section>
 
 <section class="panel">
-  <h2>Додати категорію</h2>
+  <h2>{{ _("Додати категорію") }}</h2>
   <form id="add-form" class="form-grid">
     <div class="field span-all">
-      <label for="category-search">Категорія FunPay</label>
+      <label for="category-search">{{ _("Категорія FunPay") }}</label>
       <div class="category-picker" id="category-picker">
         <div class="category-picker-selected" hidden></div>
         <input id="category-search" class="category-picker-input" type="search"
-               placeholder="Почни вводити назву гри або категорії..." />
+               placeholder="{{ _("Почни вводити назву гри або категорії...") }}" />
         <ul class="category-picker-results" hidden></ul>
       </div>
     </div>
     <div id="add-criteria" class="span-all"></div>
     <div class="actions span-all">
-      <button type="submit" class="btn-primary">Додати в чергу</button>
+      <button type="submit" class="btn-primary">{{ _("Додати в чергу") }}</button>
     </div>
   </form>
   <p id="add-message" class="message" role="status"></p>
 </section>
 
 <section class="panel">
-  <h2>Черга категорій</h2>
+  <h2>{{ _("Черга категорій") }}</h2>
   <p id="list-message" class="message" role="status"></p>
-  <div id="queue" class="queue-list"><p class="muted">Завантаження...</p></div>
+  <div id="queue" class="queue-list"><p class="muted">{{ _("Завантаження...") }}</p></div>
 </section>
 {% endblock %}
 
@@ -255,9 +251,9 @@
   // --- pacing ----------------------------------------------------------------
   function formatSeconds(value) {
     const seconds = Math.round(Number(value));
-    if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60} хв`;
-    if (seconds >= 60) return `${Math.floor(seconds / 60)} хв ${seconds % 60} с`;
-    return `${seconds} с`;
+    if (seconds >= 60 && seconds % 60 === 0) return t("{0} хв", seconds / 60);
+    if (seconds >= 60) return t("{0} хв {1} с", Math.floor(seconds / 60), seconds % 60);
+    return t("{0} с", seconds);
   }
 
   function fillPacingForm(pacing) {

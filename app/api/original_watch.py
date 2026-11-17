@@ -33,6 +33,8 @@ class WatchedItem(BaseModel):
     checked_at: datetime | None
     replaced_at: datetime | None
     replaced_by_offer_id: int | None = None
+    replacement_note: str | None = None
+    replacement_note_at: datetime | None = None
 
 
 class WatchStatus(BaseModel):
@@ -40,6 +42,8 @@ class WatchStatus(BaseModel):
     auto_copy_enabled: bool
     funpay_configured: bool
     interval_minutes: int
+    notify_original_gone: bool = True
+    notify_replaced: bool = True
     counts: dict[str, int]
     gone: list[WatchedItem]
     replaced: list[WatchedItem]
@@ -47,6 +51,11 @@ class WatchStatus(BaseModel):
 
 class ModeUpdate(BaseModel):
     mode: Mode
+
+
+class NotificationsUpdate(BaseModel):
+    notify_original_gone: bool
+    notify_replaced: bool
 
 
 class RunResult(BaseModel):
@@ -74,6 +83,8 @@ def _item(publication: Publication, draft: ListingDraft) -> WatchedItem:
         checked_at=publication.original_checked_at,
         replaced_at=publication.replaced_at,
         replaced_by_offer_id=publication.replaced_by_offer_id,
+        replacement_note=publication.replacement_note,
+        replacement_note_at=publication.replacement_note_at,
     )
 
 
@@ -93,6 +104,8 @@ def build_status(db: Session) -> WatchStatus:
         auto_copy_enabled=app_settings.auto_copy_enabled,
         funpay_configured=bool(settings.FUNPAY_GOLDEN_KEY),
         interval_minutes=max(5, settings.ORIGINAL_CHECK_INTERVAL_MINUTES),
+        notify_original_gone=app_settings.notify_original_gone,
+        notify_replaced=app_settings.notify_replaced,
         counts=original_watch.counts(db),
         gone=gone,
         replaced=[_item(p, d) for p, d in replaced_rows],
@@ -108,6 +121,16 @@ def get_status(db: Session = Depends(get_db)):
 def set_mode(data: ModeUpdate, db: Session = Depends(get_db)):
     app_settings = get_or_create_settings(db)
     app_settings.original_watch_mode = data.mode
+    db.commit()
+    return build_status(db)
+
+
+@router.put("/notifications", response_model=WatchStatus)
+def set_notifications(data: NotificationsUpdate, db: Session = Depends(get_db)):
+    """Which Telegram messages the watch sends (both on by default)."""
+    app_settings = get_or_create_settings(db)
+    app_settings.notify_original_gone = data.notify_original_gone
+    app_settings.notify_replaced = data.notify_replaced
     db.commit()
     return build_status(db)
 

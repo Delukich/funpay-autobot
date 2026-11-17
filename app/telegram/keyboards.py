@@ -6,11 +6,16 @@
 )
 
 
+# Not translated: it must be recognisable in any language.
+LANGUAGE_BUTTON = "🌐 Language"
+
+
 def main_menu() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="🔎 Знайти оригінал")],
             [KeyboardButton(text="⚙️ Автокопіювання")],
+            [KeyboardButton(text=LANGUAGE_BUTTON)],
         ],
         resize_keyboard=True,
         input_field_placeholder="Оберіть функцію",

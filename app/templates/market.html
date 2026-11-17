@@ -1,114 +1,114 @@
 {% extends "base.html" %}
 
-{% block title %}Ринок{% endblock %}
+{% block title %}{{ _("Ринок") }}{% endblock %}
 
 {% block content %}
 <section class="panel">
-  <h2>1. Категорія</h2>
+  <h2>{{ _("1. Категорія") }}</h2>
   <div class="form-grid">
     <div class="field span-all">
-      <label for="category-search">Категорія FunPay</label>
+      <label for="category-search">{{ _("Категорія FunPay") }}</label>
       <div class="category-picker" id="category-picker">
         <div class="category-picker-selected" hidden></div>
         <input id="category-search" class="category-picker-input" type="search"
-               placeholder="Почни вводити назву гри або категорії..." />
+               placeholder="{{ _("Почни вводити назву гри або категорії...") }}" />
         <ul class="category-picker-results" hidden></ul>
       </div>
     </div>
     <details id="filter-box" class="filter-box span-all">
-      <summary>Фільтр лотів <span id="filter-summary" class="summary-hint"></span></summary>
+      <summary>{{ _("Фільтр лотів") }} <span id="filter-summary" class="summary-hint"></span></summary>
     <fieldset>
-      <legend>Які лоти конкурентів враховувати</legend>
+      <legend>{{ _("Які лоти конкурентів враховувати") }}</legend>
       <div class="form-grid filter-grid">
         <div class="field">
-          <label for="min-rating">Рейтинг від, ★</label>
+          <label for="min-rating">{{ _("Рейтинг від, ★") }}</label>
           <input id="min-rating" data-filter="min_rating" type="number" min="0" max="5" step="1" placeholder="0" />
         </div>
         <div class="field">
-          <label for="max-rating">Рейтинг до, ★</label>
+          <label for="max-rating">{{ _("Рейтинг до, ★") }}</label>
           <input id="max-rating" data-filter="max_rating" type="number" min="0" max="5" step="1" placeholder="5" />
         </div>
         <div class="field">
-          <label for="min-reviews">Відгуків від</label>
+          <label for="min-reviews">{{ _("Відгуків від") }}</label>
           <input id="min-reviews" data-filter="min_reviews" type="number" min="0" step="1" placeholder="0" />
         </div>
         <div class="field">
-          <label for="max-reviews">Відгуків до</label>
-          <input id="max-reviews" data-filter="max_reviews" type="number" min="0" step="1" placeholder="без обмежень" />
+          <label for="max-reviews">{{ _("Відгуків до") }}</label>
+          <input id="max-reviews" data-filter="max_reviews" type="number" min="0" step="1" placeholder="{{ _("без обмежень") }}" />
         </div>
         <div class="field">
-          <label for="min-price">Ціна від<span data-currency-label></span></label>
+          <label for="min-price">{{ _("Ціна від") }}<span data-currency-label></span></label>
           <input id="min-price" data-filter="min_price" data-decimal type="number" min="0" step="0.01" />
         </div>
         <div class="field">
-          <label for="max-price">Ціна до<span data-currency-label></span></label>
-          <input id="max-price" data-filter="max_price" data-decimal type="number" min="0" step="0.01" placeholder="без обмежень" />
+          <label for="max-price">{{ _("Ціна до") }}<span data-currency-label></span></label>
+          <input id="max-price" data-filter="max_price" data-decimal type="number" min="0" step="0.01" placeholder="{{ _("без обмежень") }}" />
         </div>
       </div>
       <div class="actions filter-checks">
-        <label class="check"><input id="online-only" data-filter="online_only" type="checkbox" /> Лише продавці онлайн</label>
-        <label class="check"><input id="auto-only" data-filter="auto_delivery_only" type="checkbox" /> Лише з автовидачею</label>
-        <label class="check"><input id="skip-rentals" data-filter="skip_rentals" type="checkbox" /> Без оренди</label>
+        <label class="check"><input id="online-only" data-filter="online_only" type="checkbox" /> {{ _("Лише продавці онлайн") }}</label>
+        <label class="check"><input id="auto-only" data-filter="auto_delivery_only" type="checkbox" /> {{ _("Лише з автовидачею") }}</label>
+        <label class="check"><input id="skip-rentals" data-filter="skip_rentals" type="checkbox" /> {{ _("Без оренди") }}</label>
       </div>
       <div class="field">
-        <label for="seller-blocklist">Чорний список продавців</label>
+        <label for="seller-blocklist">{{ _("Чорний список продавців") }}</label>
         <textarea id="seller-blocklist" data-filter="seller_blocklist" rows="3"
-                  placeholder="Нік, ID або посилання на профіль — по одному в рядку або через кому"></textarea>
+                  placeholder="{{ _("Нік, ID або посилання на профіль — по одному в рядку або через кому") }}"></textarea>
       </div>
-      <p class="field-hint">Порожнє поле — без обмеження.</p>
+      <p class="field-hint">{{ _("Порожнє поле — без обмеження.") }}</p>
     </fieldset>
     </details>
     <div class="actions">
-      <button id="analyze-button" class="btn-primary" type="button">Проаналізувати</button>
-      <button id="refresh-button" type="button">Оновити дані з FunPay</button>
-      <button id="save-default-button" type="button">Зберегти категорію й фільтр за замовчуванням</button>
+      <button id="analyze-button" class="btn-primary" type="button">{{ _("Проаналізувати") }}</button>
+      <button id="refresh-button" type="button">{{ _("Оновити дані з FunPay") }}</button>
+      <button id="save-default-button" type="button">{{ _("Зберегти категорію й фільтр за замовчуванням") }}</button>
     </div>
   </div>
   <p id="category-message" class="message" role="status"></p>
 </section>
 
 <section id="analysis-panel" class="panel" hidden>
-  <h2 id="analysis-heading">2. Огляд ринку</h2>
+  <h2 id="analysis-heading">{{ _("2. Огляд ринку") }}</h2>
   <div id="analysis-summary" class="stat-grid"></div>
 
-  <h3>Що є в найсильніших лотах</h3>
+  <h3>{{ _("Що є в найсильніших лотах") }}</h3>
   <div id="analysis-insights"></div>
 
-  <h3>Параметри категорії</h3>
+  <h3>{{ _("Параметри категорії") }}</h3>
   <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>Параметр</th><th>Вказують</th><th>Типові значення</th></tr></thead>
+      <thead><tr><th>{{ _("Параметр") }}</th><th>{{ _("Вказують") }}</th><th>{{ _("Типові значення") }}</th></tr></thead>
       <tbody id="params-body"></tbody>
     </table>
   </div>
 
-  <h3>Найсильніші лоти</h3>
+  <h3>{{ _("Найсильніші лоти") }}</h3>
   <div id="top-body" class="offer-list"></div>
 </section>
 
 <section id="builder-panel" class="panel" hidden>
-  <h2>3. Новий лот для твого товару</h2>
+  <h2>{{ _("3. Новий лот для твого товару") }}</h2>
 
   <form id="builder-form" class="form-grid">
     <div class="field">
-      <label for="product">Товар</label>
+      <label for="product">{{ _("Товар") }}</label>
       <select id="product" required></select>
     </div>
     <div class="field">
-      <label for="price-strategy">Ціна</label>
+      <label for="price-strategy">{{ _("Ціна") }}</label>
       <select id="price-strategy">
-        <option value="recommended">Медіана схожих лотів</option>
-        <option value="competitive">Конкурентна (нижня чверть)</option>
-        <option value="product">Ціна з товару</option>
+        <option value="recommended">{{ _("Медіана схожих лотів") }}</option>
+        <option value="competitive">{{ _("Конкурентна (нижня чверть)") }}</option>
+        <option value="product">{{ _("Ціна з товару") }}</option>
       </select>
     </div>
     <div id="param-fields" class="form-grid span-all"></div>
     <div class="field span-all">
-      <label for="auto-delivery">Товари для автовидачі (необов'язково)</label>
-      <textarea id="auto-delivery" placeholder="Один рядок — один товар"></textarea>
+      <label for="auto-delivery">{{ _("Товари для автовидачі (необов'язково)") }}</label>
+      <textarea id="auto-delivery" placeholder="{{ _("Один рядок — один товар") }}"></textarea>
     </div>
     <div class="actions">
-      <button class="btn-primary" type="submit">Згенерувати лот</button>
+      <button class="btn-primary" type="submit">{{ _("Згенерувати лот") }}</button>
     </div>
   </form>
   <p id="builder-message" class="message" role="status"></p>
@@ -118,26 +118,26 @@
 
     <form id="draft-form" class="form-grid">
       <div class="field span-all">
-        <label for="s-title">Заголовок</label>
+        <label for="s-title">{{ _("Заголовок") }}</label>
         <input id="s-title" maxlength="200" required />
       </div>
       <div class="field span-all">
-        <label for="s-description">Опис</label>
+        <label for="s-description">{{ _("Опис") }}</label>
         <textarea id="s-description" required></textarea>
       </div>
       <div class="field">
-        <label for="s-price">Ціна <span id="s-currency"></span></label>
+        <label for="s-price">{{ _("Ціна") }} <span id="s-currency"></span></label>
         <input id="s-price" type="number" min="0.01" step="0.01" required />
         <p id="s-price-hint" class="field-hint"></p>
       </div>
       <div class="field">
-        <span class="muted">Поля FunPay</span>
+        <span class="muted">{{ _("Поля FunPay") }}</span>
         <p id="s-extra" class="field-hint">—</p>
       </div>
-      <label class="check span-all"><input id="s-queue" type="checkbox" checked /> Одразу поставити в чергу публікації</label>
-      <label class="check span-all"><input id="s-active" type="checkbox" /> Лот одразу активний (видимий покупцям)</label>
+      <label class="check span-all"><input id="s-queue" type="checkbox" checked /> {{ _("Одразу поставити в чергу публікації") }}</label>
+      <label class="check span-all"><input id="s-active" type="checkbox" /> {{ _("Лот одразу активний (видимий покупцям)") }}</label>
       <div class="actions">
-        <button class="btn-primary" type="submit">Створити</button>
+        <button class="btn-primary" type="submit">{{ _("Створити") }}</button>
       </div>
     </form>
     <p id="draft-message" class="message" role="status"></p>
@@ -202,7 +202,9 @@
     if (f.auto_delivery_only) parts.push("автовидача");
     if (f.skip_rentals) parts.push("без оренди");
     if (f.seller_blocklist) parts.push("чорний список");
-    document.getElementById("filter-summary").textContent = parts.length ? `· ${parts.join(" · ")}` : "· усі лоти";
+    // Each part is translated on its own: "· " in front would hide it from the catalog.
+    document.getElementById("filter-summary").textContent = parts.length
+      ? `· ${parts.map((part) => t(part)).join(" · ")}` : t("· усі лоти");
   }
   document.getElementById("filter-box").addEventListener("input", showFilterSummary);
 
@@ -295,7 +297,7 @@
             el("div", { className: "offer-meta" },
               el("span", {}, offer.seller),
               el("span", { className: "offer-rating" }, `${offer.rating ?? "—"}★`),
-              el("span", {}, `${Number(offer.reviews).toLocaleString("uk-UA")} відгуків`),
+              el("span", {}, `${Number(offer.reviews).toLocaleString(LOCALE)} відгуків`),
               ...badges)),
           el("div", { className: "offer-price" },
             el("strong", {}, formatMoney(offer.price, currency)),
@@ -448,8 +450,8 @@
           setMessage(status, "Заповни назву й опис обома мовами.", "error");
           return;
         }
-        if (!confirm(`Опублікувати на FunPay лот «${body.ru.title}» за ` +
-          `${formatMoney(source.target_price ?? source.market.price, source.market.currency || "")} для покупця? Лот одразу стане активним.`)) return;
+        if (!confirm(t("Опублікувати на FunPay лот «{0}» за {1} для покупця? Лот одразу стане активним.",
+          body.ru.title, formatMoney(source.target_price ?? source.market.price, source.market.currency || "")))) return;
         publish.disabled = true;
         setMessage(status, "Публікую лот…");
         try {
@@ -491,10 +493,10 @@
     const offer = analysis.top_offers.find((item) => String(item.offer_id) === button.dataset.offerId);
     const priceText = offer ? formatMoney(Number(offer.price) * priceMultiplier(), analysis.currency || "") : "";
     if (!confirm(
-      `Опублікувати на FunPay власний лот — копію «${offer ? offer.title : button.dataset.offerId}»` +
-      (priceText ? ` за ${priceText} для покупця` : "") +
-      (priceMultiplier() !== 1 ? ` (ціна конкурента ×${priceMultiplier()})` : "") +
-      "? AI перепише текст, лот одразу стане активним."
+      t("Опублікувати на FunPay власний лот — копію «{0}»", offer ? offer.title : button.dataset.offerId) +
+      (priceText ? " " + t("за {0} для покупця", priceText) : "") +
+      (priceMultiplier() !== 1 ? " " + t("(ціна конкурента ×{0})", priceMultiplier()) : "") +
+      t("? AI перепише текст, лот одразу стане активним.")
     )) return;
     button.disabled = true;
     setMessage(output, "Генеруємо тексти через AI, готуємо параметри й публікуємо лот…");

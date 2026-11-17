@@ -57,7 +57,9 @@ from app.telegram.keyboards import (
     auto_copy_target_keyboard,
     main_menu,
 )
+from app.telegram.keyboards import LANGUAGE_BUTTON
 from app.telegram.security import AccessMiddleware
+from app.telegram.translation import variants
 from app.telegram.states import AutoCopyStates
 
 logger = logging.getLogger(__name__)
@@ -67,8 +69,9 @@ router.message.middleware(AccessMiddleware())
 router.callback_query.middleware(AccessMiddleware())
 
 MENU_BUTTON = "⚙️ Автокопіювання"
+FIND_ORIGINAL_BUTTON = "🔎 Знайти оригінал"
 # Reply-keyboard buttons and commands are never taken as typed input.
-MENU_TEXTS = {"🔎 Знайти оригінал", MENU_BUTTON}
+MENU_TEXTS = variants(FIND_ORIGINAL_BUTTON) | variants(MENU_BUTTON) | {LANGUAGE_BUTTON}
 PREVIEW_PAGE_SIZE = 5
 PREVIEW_MAX = 100
 MAX_TARGET = 10000
@@ -259,7 +262,7 @@ async def _show_category(callback: CallbackQuery, entry_id: int, note: str | Non
 
 # --- entry point ----------------------------------------------------------------------
 
-@router.message(F.text == MENU_BUTTON)
+@router.message(F.text.in_(variants(MENU_BUTTON)))
 async def auto_copy_menu_handler(message: Message, state: FSMContext):
     await state.clear()
     try:

@@ -1,29 +1,54 @@
 <!doctype html>
-<html lang="uk">
+<html lang="{{ lang }}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{% block title %}{% endblock %} — FunPay AutoBot</title>
+    <link rel="icon" type="image/svg+xml" href="{{ static_url('logo.svg') }}" />
     <link rel="stylesheet" href="{{ static_url('style.css') }}" />
   </head>
   <body>
     {% set nav_items = [
-      ("/", "home", "Огляд"),
-      ("/originals", "originals", "Знайти оригінал"),
-      ("/auto-copy", "auto-copy", "Автокопіювання"),
-      ("/market", "market", "Ринок"),
-      ("/publications", "publications", "Публікації"),
-      ("/drafts", "drafts", "Чернетки"),
-      ("/products", "products", "Товари"),
-      ("/settings", "settings", "Налаштування"),
+      ("/", "home", _("Огляд")),
+      ("/originals", "originals", _("Знайти оригінал")),
+      ("/auto-copy", "auto-copy", _("Автокопіювання")),
+      ("/market", "market", _("Ринок")),
+      ("/publications", "publications", _("Публікації")),
+      ("/drafts", "drafts", _("Чернетки")),
+      ("/products", "products", _("Товари")),
+      ("/settings", "settings", _("Налаштування")),
     ] %}
+    {# Line icons for the menu, drawn on a 24×24 grid with the text color. #}
+    {% set nav_icons = {
+      "home": '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+      "originals": '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+      "auto-copy": '<path d="m17 2 4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
+      "market": '<path d="M3 21h18"/><path d="M7 17v-5"/><path d="M12 17V6"/><path d="M17 17v-8"/>',
+      "publications": '<path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4z"/>',
+      "drafts": '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h5"/>',
+      "products": '<path d="m21 8-9-5-9 5v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/>',
+      "settings": '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+    } %}
     <aside class="app-sidebar">
-      <a class="app-brand" href="/">FunPay AutoBot</a>
-      <nav aria-label="Розділи">
+      <a class="app-brand" href="/"><img class="app-logo" src="{{ static_url('logo.svg') }}" alt="" width="28" height="28" />FunPay AutoBot</a>
+      <nav aria-label="{{ _("Розділи") }}">
         {% for href, key, label in nav_items %}
-        <a href="{{ href }}"{% if key == active_page %} aria-current="page"{% endif %}>{{ label }}</a>
+        <a href="{{ href }}"{% if key == active_page %} aria-current="page"{% endif %}>
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">{{ nav_icons[key] | safe }}</svg>
+          <span>{{ label }}</span>
+        </a>
         {% endfor %}
       </nav>
+      <div class="language-switch" role="group" aria-label="Language">
+        <svg class="language-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+        </svg>
+        {% for code, name in language_names.items() %}
+        <button type="button" class="language-option{% if code == lang %} is-active{% endif %}"
+                data-language="{{ code }}" title="{{ name }}" lang="{{ code }}"
+                aria-pressed="{{ 'true' if code == lang else 'false' }}">{{ code | upper }}</button>
+        {% endfor %}
+      </div>
     </aside>
 
     <main class="app-main">
@@ -34,12 +59,14 @@
           <h1>{{ self.title() }}</h1>
           {% block lead %}{% endblock %}
         </div>
+        {% if self.header_actions() | trim %}<div class="page-header-actions">{% block header_actions %}{% endblock %}</div>{% endif %}
       </header>
 
       {% block content %}{% endblock %}
     </main>
 
     <script>window.PRICE_CONTEXT = {{ price_context() | tojson }};</script>
+    <script src="{{ i18n_url }}"></script>
     <script src="{{ static_url('app.js') }}"></script>
     {% block scripts %}{% endblock %}
   </body>

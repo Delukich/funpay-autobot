@@ -1,6 +1,6 @@
 # FunPay AutoBot
 
-🇬🇧 [English version](README.md) · Інструкція «з нуля» для Windows: [docs/uk/SETUP_FROM_SCRATCH.md](docs/uk/SETUP_FROM_SCRATCH.md)
+🇬🇧 [English version](README.md) · Інтерфейс (вебпанель, Telegram-бот і сповіщення) доступний українською та англійською: перемикач у меню або `/language` у боті. · Інструкція «з нуля» для Windows: [docs/uk/SETUP_FROM_SCRATCH.md](docs/uk/SETUP_FROM_SCRATCH.md)
 
 Локальний вебзастосунок для продавця на [FunPay](https://funpay.com): каталог товарів, підготовка оголошень і черга, яка публікує їх на FunPay як лоти.
 

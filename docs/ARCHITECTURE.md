@@ -96,3 +96,33 @@ The bot can run inside the web server process or alone; a cross-process lock on 
 - FunPay behaviour is covered by saved HTML fixtures and fake clients; nothing in the suite performs a real request.
 - Telegram handlers are tested with fake `Message` / `CallbackQuery` objects and an in-memory FSM storage.
 - Database schema drift is checked with `alembic check` in CI.
+
+## Internationalisation
+
+The interface exists in Ukrainian (the source language) and English.
+
+**Message ids are the Ukrainian texts themselves.** A catalog (`app/i18n/<lang>/*.json`) maps a Ukrainian string to its translation:
+
+```json
+{
+  "Зберегти": "Save",
+  "Показано {0} із {1} чернеток": "Showing {0} of {1} drafts"
+}
+```
+
+Strings with `{0}`, `{1}`… are *patterns*. Text that the code builds at run time (f-strings, template literals) is matched against the patterns and its parts are put back into the translation, so the code that produces it stays free of translation calls. Arguments are translated recursively, and multi-line or `" · "`/`", "`-joined text is translated part by part. A text without a translation is shown as it is, so the interface degrades gracefully.
+
+One algorithm, three places (`app/core/i18n.py`, mirrored in `app/static/app.js`):
+
+| Where | How |
+| --- | --- |
+| Jinja templates | `{{ _("Зберегти") }}`; the language comes from the request |
+| Browser scripts | `window.I18N` (served by `/i18n.js`) plus a thin layer over `textContent`, `append`, `confirm`… that translates the text on its way to the page |
+| Python messages (API errors, notifications) | translated at the boundary: the error handlers translate `detail`, `send_telegram` translates the notification |
+| Telegram bot | an aiogram session middleware translates texts, captions and button labels of every outgoing request |
+
+**Choosing the language.** A cookie set by the language switch wins, then the language saved in the settings (shared with the Telegram bot and the notifications, which have no browser), then the browser's `Accept-Language` (Ukrainian/Russian → Ukrainian, otherwise English).
+
+**Keeping translations complete.** `app/i18n/extract.py` finds every Cyrillic string in the templates (`_()` calls), the scripts (string and template literals) and the Python code (constants and f-strings), and `tests/test_i18n.py` fails if one has no translation. Strings that are not shown to people (parsing patterns, keywords, FunPay markers) are listed in `app/i18n/ignore.json`. Further tests check that translations keep their placeholders, contain no Cyrillic, and that every page renders without Cyrillic text when English is chosen.
+
+**Adding a language.** Add its code to `SUPPORTED_LANGUAGES` in `app/core/i18n.py`, create `app/i18n/<code>/*.json` with the translations and extend `LANGUAGE_NAMES`; the switch, the browser script and the bot pick it up.

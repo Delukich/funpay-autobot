@@ -1,57 +1,58 @@
 {% extends "base.html" %}
 
-{% block title %}Шаблони{% endblock %}
-{% block eyebrow %}<a href="/drafts">Чернетки</a> → Шаблони{% endblock %}
+{% block title %}{{ _("Шаблони") }}{% endblock %}
+{% block eyebrow %}<a href="/drafts">{{ _("Чернетки") }}</a> {{ _("→ Шаблони") }}{% endblock %}
 {% block lead %}
 <p class="lead">
-  Шаблон заповнює заголовок і опис чернетки даними товару та категорії.
-  Обери його під час створення чернетки.
+  {{ _("Шаблон заповнює заголовок і опис чернетки даними товару та категорії. Обери його під час створення чернетки.") }}
 </p>
 {% endblock %}
 
 {% block content %}
-<section class="panel">
-  <h2 id="form-heading">Новий шаблон</h2>
-  <p class="muted">Доступні підстановки: <span id="placeholders">—</span></p>
+<details id="template-form-box" class="panel panel-collapsible">
+  <summary><h2 id="form-heading">{{ _("Новий шаблон") }}</h2>
+    <span class="summary-hint">{{ _("заголовок і опис з підстановками") }}</span></summary>
+  <p class="muted">{{ _("Доступні підстановки:") }} <span id="placeholders">—</span></p>
 
   <form id="template-form" class="form-grid">
     <div class="field span-all">
-      <label for="tpl-name">Назва шаблону</label>
+      <label for="tpl-name">{{ _("Назва шаблону") }}</label>
       <input id="tpl-name" maxlength="100" required />
     </div>
     <div class="field span-all">
-      <label for="tpl-title">Заголовок</label>
+      <label for="tpl-title">{{ _("Заголовок") }}</label>
       <input id="tpl-title" maxlength="200" required placeholder="{game} {region} — {name}" />
     </div>
     <div class="field span-all">
-      <label for="tpl-description">Опис</label>
+      <label for="tpl-description">{{ _("Опис") }}</label>
       <textarea id="tpl-description" required></textarea>
     </div>
     <div class="field span-all">
-      <label for="tpl-title-en">Заголовок англійською (необов'язково)</label>
+      <label for="tpl-title-en">{{ _("Заголовок англійською (необов'язково)") }}</label>
       <input id="tpl-title-en" maxlength="200" />
     </div>
     <div class="field span-all">
-      <label for="tpl-description-en">Опис англійською (необов'язково)</label>
+      <label for="tpl-description-en">{{ _("Опис англійською (необов'язково)") }}</label>
       <textarea id="tpl-description-en"></textarea>
     </div>
     <div class="actions">
-      <button id="save-button" class="btn-primary" type="submit">Зберегти шаблон</button>
-      <button id="cancel-button" type="button" hidden>Скасувати редагування</button>
+      <button id="save-button" class="btn-primary" type="submit">{{ _("Зберегти шаблон") }}</button>
+      <button id="cancel-button" type="button" hidden>{{ _("Скасувати редагування") }}</button>
     </div>
   </form>
   <p id="message" class="message" role="status"></p>
-</section>
+</details>
 
 <section class="panel">
-  <h2>Шаблони</h2>
+  <h2>{{ _("Шаблони") }}</h2>
+  <p id="list-message" class="message" role="status"></p>
   <div class="toolbar">
     <div class="field">
-      <label for="preview-product">Перегляд на прикладі товару</label>
-      <select id="preview-product"><option value="">Обери товар</option></select>
+      <label for="preview-product">{{ _("Перегляд на прикладі товару") }}</label>
+      <select id="preview-product"><option value="">{{ _("Обери товар") }}</option></select>
     </div>
   </div>
-  <div id="template-list" class="item-list">Завантаження...</div>
+  <div id="template-list" class="item-list">{{ _("Завантаження...") }}</div>
 </section>
 {% endblock %}
 
@@ -68,6 +69,8 @@
   const formHeading = document.getElementById("form-heading");
   const cancelButton = document.getElementById("cancel-button");
   const message = document.getElementById("message");
+  const listMessage = document.getElementById("list-message");
+  const formBox = document.getElementById("template-form-box");
   const list = document.getElementById("template-list");
   const previewProduct = document.getElementById("preview-product");
 
@@ -87,6 +90,7 @@
     formHeading.textContent = `Редагування шаблону «${template.name}»`;
     cancelButton.hidden = false;
     setMessage(message, "");
+    formBox.open = true;
     form.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -122,10 +126,10 @@
       try {
         await requestJson(`/api/templates/${template.id}`, { method: "DELETE" });
         if (editingId === template.id) resetForm();
-        setMessage(message, "Шаблон видалено.", "success");
+        setMessage(listMessage, "Шаблон видалено.", "success");
         await loadTemplates();
       } catch (error) {
-        setMessage(message, error.message, "error");
+        setMessage(listMessage, error.message, "error");
       }
     });
 
@@ -143,6 +147,7 @@
   async function loadTemplates() {
     templates = await requestJson("/api/templates");
     if (!templates.length) {
+      formBox.open = true;
       list.textContent = "Шаблонів поки немає.";
       return;
     }
@@ -182,7 +187,7 @@
     try {
       const placeholders = await requestJson("/api/templates/placeholders");
       document.getElementById("placeholders").textContent = Object.entries(placeholders)
-        .map(([name, text]) => `{${name}} — ${text}`)
+        .map(([name, text]) => `{${name}} — ${t(text)}`)
         .join("; ");
 
       const products = await requestJson("/api/products");
@@ -192,7 +197,7 @@
 
       await loadTemplates();
     } catch (error) {
-      setMessage(message, error.message, "error");
+      setMessage(listMessage, error.message, "error");
       list.textContent = "Не вдалося завантажити шаблони.";
     }
   })();

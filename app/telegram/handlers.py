@@ -1,16 +1,18 @@
-﻿from html import escape
+﻿import asyncio
+from html import escape
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
-from app.telegram.keyboards import main_menu, original_matches_keyboard
+from app.telegram.keyboards import LANGUAGE_BUTTON, main_menu, original_matches_keyboard
 from app.telegram.originals import (
     get_original_details_for_draft,
     search_originals,
 )
 from app.telegram.security import AccessMiddleware
+from app.telegram.translation import switch_language, variants
 from app.telegram.states import OriginalsStates
 
 router = Router()
@@ -27,6 +29,18 @@ async def start_handler(message: Message, state: FSMContext):
     )
 
 
+@router.message(Command("language"))
+@router.message(F.text == LANGUAGE_BUTTON)
+async def language_handler(message: Message, state: FSMContext):
+    """Switch the interface language of the bot (and of the web panel)."""
+    await state.clear()
+    language = await asyncio.to_thread(switch_language)
+    await message.answer(
+        "✅ Мова: українська" if language == "uk" else "✅ Language: English",
+        reply_markup=main_menu(),
+    )
+
+
 @router.message(Command("cancel"))
 async def cancel_handler(message: Message, state: FSMContext):
     await state.clear()
@@ -36,7 +50,7 @@ async def cancel_handler(message: Message, state: FSMContext):
     )
 
 
-@router.message(lambda message: message.text == "🔎 Знайти оригінал")
+@router.message(F.text.in_(variants("🔎 Знайти оригінал")))
 async def originals_menu_handler(message: Message, state: FSMContext):
     await state.set_state(OriginalsStates.waiting_for_title)
     await message.answer(

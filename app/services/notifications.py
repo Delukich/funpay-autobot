@@ -3,7 +3,9 @@
 import logging
 
 from app.core.config import settings
+from app.core.i18n import translate
 from app.integrations.telegram import TelegramError, TelegramNotifier
+from app.services.language import background_language
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +21,9 @@ def send_telegram(text: str) -> None:
         raise TelegramError(
             "Telegram не налаштовано: вкажи TELEGRAM_BOT_TOKEN і TELEGRAM_CHAT_ID у .env."
         )
-    TelegramNotifier(settings.TELEGRAM_BOT_TOKEN, settings.TELEGRAM_CHAT_ID).send(text)
+    TelegramNotifier(settings.TELEGRAM_BOT_TOKEN, settings.TELEGRAM_CHAT_ID).send(
+        translate(text, background_language())
+    )
 
 
 def notify(text: str) -> None:

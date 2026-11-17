@@ -21,6 +21,7 @@ from aiogram import Bot, Dispatcher
 from app.core.config import settings
 from app.telegram.auto_copy_handlers import router as auto_copy_router
 from app.telegram.handlers import router
+from app.telegram.translation import TranslationMiddleware
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ async def run_bot(handle_signals: bool = True) -> None:
     try:
         with _claim_polling_process(settings.TELEGRAM_BOT_TOKEN):
             bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
+            bot.session.middleware(TranslationMiddleware())
             try:
                 logger.info("Telegram bot is starting...")
                 await build_dispatcher().start_polling(bot, handle_signals=handle_signals)
