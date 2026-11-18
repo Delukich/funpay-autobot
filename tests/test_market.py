@@ -101,11 +101,6 @@ class FakeClient:
     def get_offer_form(self, node_id):
         return parse_offer_form(FORM_44)
 
-    def calc_buyer_prices(self, node_id, price):
-        # FunPay adds a 25 % fee for buyers in this fake category.
-        buyer = (Decimal(str(price)) * Decimal("1.25")).quantize(Decimal("0.01"))
-        return [{"name": "Card", "price": str(buyer), "unit": "€", "pos": 1}]
-
 
 @pytest.fixture
 def aion_category(api_session_factory):
@@ -224,8 +219,8 @@ def test_market_api(client, aion_category, monkeypatch):
     )
     assert suggestion.status_code == 200, suggestion.text
     # Market median 20.00 is a buyer price; with a 25 % fee the seller price is 16.00.
-    assert suggestion.json()["price"] == "16.00"
-    assert "покупці побачать ≈20.00" in suggestion.json()["notes"][0]
+    assert suggestion.json()["price"] == "20.00"  # the market price is entered as it is
+    assert "ціна з ринку" in suggestion.json()["notes"][0]
     assert suggestion.json()["comparable"]["count"] == 3
 
 

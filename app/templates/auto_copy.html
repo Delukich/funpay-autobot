@@ -54,7 +54,7 @@
 
   <details id="multiplier-box" class="pacing-box">
     <summary>{{ _("Ціна копій (множник)") }}</summary>
-    <p class="field-hint">{{ _("Ціна для покупця = ціна конкурента × множник. Комісію FunPay враховано; уже опубліковані лоти не змінюються.") }}</p>
+    <p class="field-hint">{{ _("Ціна в полі «за штуку» = ціна, яку видно в оригіналі, × множник (300 × 1.1 = 330). Комісію до неї додає сам FunPay. Уже опубліковані лоти не змінюються.") }}</p>
     <form id="multiplier-form" class="form-grid">
       <div class="field">
         <label for="multiplier-input">{{ _("Множник") }}</label>
@@ -272,7 +272,7 @@
   function showMultiplierExample() {
     const value = Number(multiplierInput.value);
     document.getElementById("multiplier-example").textContent = value > 0
-      ? `Приклад: конкурент 100.00 ${accountCurrency()} → твій лот ${formatMoney(100 * value)} для покупця.`
+      ? `Приклад: в оригіналі 100.00 ${accountCurrency()} → у поле «за штуку» піде ${formatMoney(100 * value)}.`
       : "";
   }
   multiplierInput.addEventListener("input", showMultiplierExample);

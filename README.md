@@ -6,7 +6,7 @@
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **A self-hosted automation tool for sellers on [FunPay](https://funpay.com), a marketplace for game accounts, items and services.**
-It watches competitors' listings, copies the best ones into your own shop with freshly AI-written texts, prices them correctly after the marketplace fee, publishes them at a safe pace, and replaces them automatically when the original disappears. Everything is controlled from a web panel or a Telegram bot.
+It watches competitors' listings, copies the best ones into your own shop with freshly AI-written texts, prices them from the original's price with an optional multiplier (FunPay adds its fee on top), publishes them at a safe pace, and replaces them automatically when the original disappears. Everything is controlled from a web panel or a Telegram bot.
 
 > The web panel and the Telegram bot are available in **English and Ukrainian** (switch in the sidebar or with `/language` in the bot).
 
@@ -21,7 +21,7 @@ Running a FunPay shop by hand means opening hundreds of competitor listings, rew
 | Area | Highlights |
 | --- | --- |
 | **Market analysis** | Price statistics (min, quartiles, median), share of online / auto-delivery sellers, strongest listings ranked by *rating × reviews + online + auto-delivery*, category parameters and common title words. Filter by rating, reviews, price, online, auto-delivery, rentals and a seller blocklist. |
-| **Competitor copying** | Copies a listing in one click: category parameters mapped only when confirmed, competitor photos re-uploaded to your account, **RU + EN texts rewritten by AI in a single request** (facts kept, no new promises added), price calculated so buyers see the competitor's price *after* FunPay's fee. |
+| **Competitor copying** | Copies a listing in one click: category parameters mapped only when confirmed, competitor photos re-uploaded to your account, **RU + EN texts rewritten by AI in a single request** (facts kept, no new promises added), the price field gets the price seen in the original × your multiplier (300 × 1.1 = 330) and FunPay adds its own fee on top. |
 | **Auto-copy campaigns** | A queue of categories, each with a target number of copies, selection criteria and ordering. Criteria can be **shared by all categories** or overridden per category. A live preview shows exactly which listings would be copied next. Runs in the background, one listing at a time. |
 | **Anti-spam pacing** | Random pause between publications (configurable range), rolling 24-hour limit, a single exclusive publish slot, automatic pause when FunPay answers HTTP 429. |
 | **Original watch** | Periodically checks that each competitor original still exists. When one vanishes (confirmed twice, with a guard against mass false alarms) it can notify you, or **publish a replacement first and delete the old copy afterwards**. |
@@ -72,7 +72,7 @@ flowchart LR
 A few problems that shaped the design:
 
 - **Never publish twice.** FunPay does not return the ID of a newly created lot. The publisher stores a snapshot of your existing lots before saving, then reconciles by diffing afterwards. If the result is ambiguous (timeout, ambiguous match) it refuses to retry automatically and flags the publication for a human instead of risking a duplicate.
-- **Correct prices.** Category pages show the *buyer* price (with the marketplace fee) while the lot form takes the *seller* price. The app asks FunPay's own calculator for the fee factor and searches for the seller price whose buyer price matches the target, handling rounding to the cent.
+- **One pricing rule.** The price seen in the original lot times your multiplier goes into the lot's "price per piece" field as it is, and FunPay adds its marketplace fee on top. Copying, the copy preview and lots composed from the market all follow it.
 - **Rate-limit friendly.** Pacing is derived from the time of the previous save, so the random pause stays stable across checks and restarts. A process-wide lock guarantees one publication at a time across the UI, the queue and the auto-copy loop.
 - **Safe form validation.** Marketplace limits (for example the 30-line description limit) were discovered with a probe that submits the form with an empty price: FunPay returns every field error and creates nothing.
 - **Resilient background loops.** Session expiry is detected and surfaced as a banner and a notification; 429 responses pause the loop; repeated failures of the same kind stop a category instead of hammering the site.

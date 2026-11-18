@@ -116,7 +116,6 @@
   "⚠️ Контроль оригіналів: {0} з {1} оригіналів зникли одночасно. Схоже на збій FunPay — лоти не чіпаю, перевірю пізніше.": "⚠️ Original watch: {0} of {1} originals disappeared at once. This looks like a FunPay failure — I am not touching the listings and will check later.",
   "⚠️ Оригінал #{0} зник з FunPay: твій {1}": "⚠️ Original #{0} disappeared from FunPay: your {1}",
   "🔄 Замінено: оригінал конкурента #{0} зник, тож твій лот #{1} видалено, а замість нього опубліковано #{2}.": "🔄 Replaced: competitor original #{0} disappeared, so your listing #{1} was deleted and #{2} was published instead.",
-  "FunPay не повернув ціну для покупця у валюті {0}.": "FunPay did not return a buyer price in currency {0}.",
   "Немає коректної ціни для розрахунку.": "There is no valid price to calculate with.",
   "Неочікувана комісія FunPay у категорії ({0}).": "Unexpected FunPay fee in the category ({0}).",
   "Ціна після комісії FunPay виходить меншою за 0.01.": "The price after FunPay's fee is less than 0.01.",

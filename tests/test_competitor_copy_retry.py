@@ -66,7 +66,6 @@ def retry_env(monkeypatch):
     monkeypatch.setattr(competitor_copy, "remember_funpay_currency", lambda *a: None)
     monkeypatch.setattr(competitor_copy, "_map_source_params", lambda *a: {})
     monkeypatch.setattr(competitor_copy, "copy_target_price", lambda price, multiplier: price)
-    monkeypatch.setattr(competitor_copy, "seller_price_for", lambda *a: Decimal("3"))
     monkeypatch.setattr(competitor_copy, "get_readiness_errors", lambda *a: [])
     monkeypatch.setattr(competitor_copy, "build_offer_values", lambda *a: {})
     return db, source

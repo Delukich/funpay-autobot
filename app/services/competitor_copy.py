@@ -17,7 +17,6 @@ from app.db.session import engine
 from app.integrations.funpay.client import FunPayClient
 from app.services.app_settings import copy_target_price, price_multiplier, remember_funpay_currency
 from app.services.market import SPECIAL_FORM_FIELDS, cached_page_and_form
-from app.services.pricing import seller_price_for
 from app.services.drafts import fit_description, get_readiness_errors
 from app.services.funpay_publisher import (
     DESCRIPTION_RETRY_READY_MARKER,
@@ -399,14 +398,10 @@ def _copy_and_publish_source_offer_locked(
     # Account categories show no stock in the list: take it from the offer page.
     raw_amount = source.market.amount or _detail_amount(source.detail.params)
     amount = _parse_amount(raw_amount) if form.get("amount") is not None else None
-    # The page shows the competitor's BUYER price (with FunPay's fee); our form
-    # takes the seller price, so buyers see our lot at the competitor's price
-    # (times the multiplier chosen on the auto-copy page).
-    target_price = copy_target_price(source.market.price, price_multiplier(db))
-    price = seller_price_for(
-        client, source.node_id, target_price,
-        getattr(source.market, "currency", None) or getattr(form, "currency", None),
-    )
+    # One rule everywhere: the price seen in the original lot x the multiplier
+    # goes into the "price per piece" field as it is; FunPay adds its own fee
+    # on top of it.
+    price = copy_target_price(source.market.price, price_multiplier(db))
 
     factual_data = {"category": source.category, "game": source.game,
                     **source.detail.params, **source.market.params}

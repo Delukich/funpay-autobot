@@ -27,7 +27,6 @@
   "Чернетку не знайдено.": "Draft not found.",
   "Шаблон не знайдено.": "Template not found.",
   "У вихідному оголошенні недостатньо тексту для переробки.": "The source listing does not have enough text to rewrite.",
-  "Ціна {0} — твоя ціна у формі FunPay; покупці побачать ≈{1} разом із комісією FunPay, як у конкурентів.": "Price {0} is your price in the FunPay form; buyers will see ≈{1} including FunPay's fee, as with competitors.",
   "Не вдалося видалити товар.": "Could not delete the product.",
   "Не вдалося зберегти товар у базі даних.": "Could not save the product to the database.",
   "Не вдалося змінити статус товару.": "Could not change the product status.",
@@ -55,7 +54,6 @@
   "Цей лот не знайдено серед твоїх оголошень у вибраній категорії.": "This listing was not found among your listings in the chosen category.",
   "Telegram не налаштовано: вкажи TELEGRAM_BOT_TOKEN і TELEGRAM_CHAT_ID у .env.": "Telegram is not configured: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.",
   "FunPay не повернув коректний ID завантаженого фото.": "FunPay did not return a valid ID of the uploaded photo.",
-  "FunPay не розрахував ціну для покупця.": "FunPay did not calculate the buyer price.",
   "FunPay повернув не JSON на розрахунок ціни.": "FunPay returned non-JSON for the price calculation.",
   "FunPay повернув не JSON у відповідь на збереження лота.": "FunPay returned non-JSON in response to saving the listing.",
   "Посилання на фото конкурента не є безпечним посиланням FunPay.": "The competitor photo link is not a safe FunPay link.",
@@ -103,5 +101,6 @@
   "порядок: {0}": "order: {0}",
   "найсильніші продавці": "strongest sellers",
   "найдешевші": "cheapest",
-  "найбільше відгуків": "most reviews"
+  "найбільше відгуків": "most reviews",
+  "Ціна {0} — ціна з ринку, її вписано в поле «за штуку»; комісію FunPay додасть сам.": "Price {0} is the market price, entered in the “per piece” field; FunPay adds its fee on top."
 }

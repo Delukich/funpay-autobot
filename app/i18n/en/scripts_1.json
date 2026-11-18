@@ -13,7 +13,6 @@
   "· наявність {0}": "· stock {0}",
   "· твоя ціна {0}": "· your price {0}",
   "· чернетка №{0}": "· draft #{0}",
-  "за {0} для покупця": "for {0} for the buyer",
   "→ новий": "→ new",
   "→ твій лот {0} (×{1})": "→ your listing {0} (×{1})",
   "#{0} — {1} (потребує правок у «Чернетках»)": "#{0} — {1} (needs fixes in “Drafts”)",
@@ -204,5 +203,9 @@
   "Перевірено лотів: {0}. Активних: {1}, неактивних: {2}, не знайдено: {3}.": "Listings checked: {0}. Active: {1}, inactive: {2}, not found: {3}.",
   "{0}–{1} с": "{0}–{1} s",
   "Бот копіює новий лот конкурента з тієї ж категорії (за критеріями з автокопіювання, якщо категорія там є, інакше — за фільтром «Ринку»), публікує його з паузами й денним лімітом і лише після цього видаляє твій старий лот. Якщо скопіювати не вдалося — старий лишається.": "The bot copies a new competitor listing from the same category (using the auto-copy criteria if the category is there, otherwise the “Market” filter), publishes it with pauses and the daily limit, and only then deletes your old listing. If copying fails, the old one stays.",
-  "Опублікувати на FunPay лот «{0}» за {1} для покупця? Лот одразу стане активним.": "Publish the listing “{0}” on FunPay for {1} for the buyer? The listing will be active right away."
+  "У поле «за штуку» піде {0}": "{0} goes into the “per piece” field",
+  " (×{0})": " (×{0})",
+  " — комісію FunPay додасть сам.": " — FunPay adds its fee on top.",
+  "з ціною {0} у полі «за штуку»": "with the price {0} in the “per piece” field",
+  "Опублікувати на FunPay лот «{0}» з ціною {1} у полі «за штуку»? Лот одразу стане активним.": "Publish the listing “{0}” on FunPay with the price {1} in the “per piece” field? The listing will be active at once."
 }

@@ -170,29 +170,6 @@ class FunPayClient:
 
         return parse_own_offers(self._get_page(f"{self.BASE_URL}lots/{node_id}/trade"))
 
-    def calc_buyer_prices(self, node_id: int, price) -> list[dict]:
-        """FunPay's own calculator: what buyers pay for `price` (with FunPay's fee).
-
-        Read-only; it fills the "Ціна для покупця" table of the offer form.
-        Returns [{"name": payment method, "price": "8.10", "unit": "€"}, ...].
-        """
-        response = self.http.post(
-            f"{self.BASE_URL}lots/calc",
-            data={"nodeId": node_id, "price": str(price)},
-            headers={
-                "X-Requested-With": "XMLHttpRequest",
-                "Referer": self.offer_edit_url(node_id),
-            },
-        )
-        response.raise_for_status()
-        try:
-            data = response.json()
-        except ValueError as exc:
-            raise FunPayPageError("FunPay повернув не JSON на розрахунок ціни.") from exc
-        if not isinstance(data, dict) or data.get("error") or not isinstance(data.get("methods"), list):
-            raise FunPayPageError("FunPay не розрахував ціну для покупця.")
-        return [item for item in data["methods"] if isinstance(item, dict)]
-
     def get_category_page(self, node_id: int) -> str:
         """Public page of a lots subcategory with other sellers' offers.
 

@@ -18,7 +18,6 @@
   "Прибрати": "Remove",
   "Прибрати категорію з автокопіювання? Опубліковані лоти залишаться.": "Remove the category from auto-copy? Published listings will stay.",
   "Призупинити": "Pause",
-  "Приклад: конкурент 100.00 {0} → твій лот {1} для покупця.": "Example: competitor 100.00 {0} → your listing {1} for the buyer.",
   "Про зниклий оригінал прийде сповіщення в Telegram, лот лишається. Telegram має бути налаштований.": "You will get a Telegram notification about a disappeared original; the listing stays. Telegram must be configured.",
   "Проаналізовано лотів: {0}.": "Listings analyzed: {0}.",
   "Продавець": "Seller",
@@ -182,5 +181,6 @@
   "ще немає": "none yet",
   "📷 {0} фото з оригіналу буде перенесено до нового лота.": "📷 {0} photos from the original will be transferred to the new listing.",
   "Увімкнути автоматичну заміну? Коли оригінал зникне, бот опублікує нову копію з тієї ж категорії і після цього ВИДАЛИТЬ твій старий лот на FunPay. Видалення не можна скасувати.": "Turn on automatic replacement? When an original disappears, the bot will publish a new copy from the same category and then DELETE your old listing on FunPay. Deletion cannot be undone.",
-  "Чому не замінено: {0}": "Why it was not replaced: {0}"
+  "Чому не замінено: {0}": "Why it was not replaced: {0}",
+  "Приклад: в оригіналі 100.00 {0} → у поле «за штуку» піде {1}.": "Example: 100.00 {0} in the original → {1} goes into the “per piece” field."
 }

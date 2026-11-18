@@ -207,7 +207,6 @@
   "Фільтр лотів": "Listing filter",
   "Ціна": "Price",
   "Ціна від": "Price from",
-  "Ціна для покупця = ціна конкурента × множник. Комісію FunPay враховано; уже опубліковані лоти не змінюються.": "Buyer price = competitor price × multiplier. FunPay's fee is accounted for; already published listings are not changed.",
   "Ціна до": "Price to",
   "Ціна з товару": "Price from the product",
   "Ціна копій (множник)": "Copy price (multiplier)",
@@ -242,5 +241,6 @@
   "Сповіщення в Telegram": "Telegram notifications",
   "Коли лот замінено (старий видалено)": "When a lot is replaced (the old one deleted)",
   "Перезапусти сервер, щоб змінювати ці налаштування.": "Restart the server to change these settings.",
-  "FunPay тимчасово не відповів. Повторюю спробу через {0} с...": "FunPay did not respond for the moment. Trying again in {0} s..."
+  "FunPay тимчасово не відповів. Повторюю спробу через {0} с...": "FunPay did not respond for the moment. Trying again in {0} s...",
+  "Ціна в полі «за штуку» = ціна, яку видно в оригіналі, × множник (300 × 1.1 = 330). Комісію до неї додає сам FunPay. Уже опубліковані лоти не змінюються.": "Price in the “per piece” field = the price seen in the original × multiplier (300 × 1.1 = 330). FunPay adds its own fee on top of it. Already published lots do not change."
 }

@@ -14,7 +14,7 @@ def test_target_price_is_competitor_price_times_multiplier():
     assert copy_target_price(Decimal("7.77"), Decimal("1")) == Decimal("7.77")
 
 
-def test_copy_aims_at_multiplied_buyer_price(monkeypatch):
+def test_copy_puts_the_seen_price_times_the_multiplier_into_the_form(monkeypatch):
     class FakeDB:
         def get(self, model, key):
             return SimpleNamespace(kind=competitor_copy.CATEGORY_KIND_LOTS, funpay_id=44,
@@ -28,20 +28,21 @@ def test_copy_aims_at_multiplied_buyer_price(monkeypatch):
         detail=SimpleNamespace(short_description="S", description="F", params={}),
         category="Cat", game="Game", node_id=44,
     )
-    targets = []
+    drafts = []
     monkeypatch.setattr(competitor_copy.publish_pacing, "ensure_allowed", lambda db: None)
-    monkeypatch.setattr(competitor_copy, "seller_price_for",
-                        lambda client, node, price, currency: targets.append(price) or price)
     monkeypatch.setattr(competitor_copy, "cached_page_and_form",
                         lambda client, category_id, node_id: (None, SimpleNamespace(get=lambda name: None)))
     monkeypatch.setattr(competitor_copy, "load_source_offer", lambda *a, **k: source)
     monkeypatch.setattr(competitor_copy, "_map_source_params", lambda s, p, f: {})
-    monkeypatch.setattr(competitor_copy, "get_readiness_errors", lambda db, draft: ["stop here"])
+    monkeypatch.setattr(competitor_copy, "get_readiness_errors",
+                        lambda db, draft: drafts.append(draft.price) or ["stop here"])
     texts = {"ru": {"title": "Назва", "description": "Опис"},
              "en": {"title": "Title", "description": "Description"}}
     with pytest.raises(ServiceError, match="stop here"):
         competitor_copy._copy_and_publish_source_offer_locked(FakeDB(), None, 1706, 1, texts)
-    assert targets == [Decimal("3.60")]
+    # The price seen in the original (3) x 1.2 goes into the form unchanged;
+    # FunPay adds its own fee on top.
+    assert drafts == [Decimal("3.60")]
 
 
 def test_multiplier_is_saved_and_validated(client):

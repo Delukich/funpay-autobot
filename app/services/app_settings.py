@@ -59,7 +59,7 @@ def price_multiplier(db: Session) -> Decimal:
 
 
 def copy_target_price(competitor_price: Decimal, multiplier: Decimal) -> Decimal:
-    """Buyer price our copy aims at: the competitor's buyer price x multiplier."""
+    """Price for the lot form of a copy: the price seen in the original x the multiplier."""
     return (Decimal(competitor_price) * Decimal(multiplier)).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )

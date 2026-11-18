@@ -75,13 +75,11 @@
   "Пауза: {0} – {1}": "Pause: {0} – {1}",
   "Позиція в черзі: {0} з {1}": "Position in the queue: {0} of {1}",
   "Порядок вибору — загальний.": "Order of choice — shared.",
-  "Приклад: конкурент 100.00 {0} → твій лот {1}": "Example: competitor 100.00 {0} → your listing {1}",
   "Статус: {0}": "Status: {0}",
   "У цій грі немає категорій лотів, які можна копіювати. Оберіть іншу гру.": "This game has no listing categories that can be copied. Choose another game.",
   "Увімкнених категорій: {0}": "Enabled categories: {0}",
   "Ця кнопка застаріла. Відкрийте меню автокопіювання ще раз.": "This button is outdated. Open the auto-copy menu again.",
   "Ціна копії: {0}": "Copy price: {0}",
-  "Ціна нового лота для покупця = ціна конкурента × множник. Комісію FunPay бот враховує сам.": "The buyer price of the new listing = competitor price × multiplier. The bot accounts for FunPay's fee itself.",
   "Ціни — у валюті акаунта ({0}), як їх бачить покупець.": "Prices are in the account currency ({0}), as buyers see them.",
   "Черга порожня. Додайте категорію кнопкою нижче.": "The queue is empty. Add a category with the button below.",
   "без ліміту": "no limit",
@@ -243,5 +241,7 @@
   "опис товару": "product description",
   "підкатегорія FunPay": "FunPay subcategory",
   "регіон гри (може бути порожнім)": "game region (may be empty)",
-  "ціна продажу товару": "product sale price"
+  "ціна продажу товару": "product sale price",
+  "Ціна в полі «за штуку» = ціна, яку видно в оригіналі, × множник. Комісію до неї додає сам FunPay.": "The “per piece” price = the price seen in the original × multiplier. FunPay adds its own fee on top of it.",
+  "Приклад: в оригіналі 100.00 {0} → у поле «за штуку» піде {1}": "Example: 100.00 {0} in the original → {1} goes into the “per piece” field"
 }

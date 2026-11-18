@@ -35,12 +35,7 @@ Entry point: `competitor_copy.copy_and_publish_source_offer`. The pipeline is or
 
 ## Pricing
 
-FunPay category pages show the **buyer** price (including the marketplace fee); the offer form takes the **seller** price. `pricing.seller_price_for`:
-
-1. Asks FunPay's own calculator (`POST /lots/calc`) for the buyer price of a probe seller price in the account currency and derives the fee factor (cached for an hour).
-2. Divides the target buyer price by that factor and then steps by one cent until the buyer price matches the target (FunPay rounds half-up).
-
-The *price multiplier* simply changes the target: `competitor buyer price × multiplier`.
+One rule everywhere: the price seen in the original lot (on the category page) times the *price multiplier* goes into the "price per piece" field of the offer form as it is (`app_settings.copy_target_price`: 300 × 1.1 = 330). FunPay adds its own marketplace fee on top of the form price, so the app never calculates the fee itself. Copying (auto-copy, the Market button, replacement of vanished originals), the copy preview and lots composed from market statistics all follow this rule.
 
 ## Publishing without duplicates
 

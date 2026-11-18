@@ -21,7 +21,6 @@ from app.services.market import (
 )
 from app.services.offer_source import load_source_offer
 from app.services.competitor_copy import copy_and_publish_source_offer
-from app.services.pricing import seller_price_for
 from app.services.app_settings import copy_target_price, price_multiplier
 
 logger = logging.getLogger(__name__)
@@ -99,7 +98,6 @@ class SourceOfferRead(BaseModel):
     detail: SourceDetailRead
     # Price for our copy so buyers see the competitor's price (None if FunPay
     # could not calculate it right now).
-    seller_price: Decimal | None = None
     # What buyers will pay for our copy (competitor price x multiplier).
     target_price: Decimal | None = None
     price_multiplier: Decimal = Decimal("1")
@@ -225,15 +223,8 @@ def get_source_offer(
         target_price = (
             copy_target_price(source.market.price, multiplier) if source.market.price else None
         )
-        try:
-            seller_price = seller_price_for(
-                client, source.node_id, target_price, source.market.currency
-            )
-        except Exception:
-            seller_price = None
 
     return SourceOfferRead(
-        seller_price=seller_price,
         target_price=target_price,
         price_multiplier=multiplier,
         category_id=source.category_id,
@@ -300,16 +291,11 @@ def suggest(
         auto_delivery=data.auto_delivery,
     )
     if data.price_strategy != "product" and suggestion.price:
-        # Market prices are buyer prices (with FunPay's fee); the lot needs the
-        # seller price that buyers will see as the recommended one.
-        buyer_target = suggestion.price
-        with funpay_client() as client, funpay_errors():
-            suggestion.price = seller_price_for(
-                client, analysis.node_id, buyer_target, analysis.currency
-            )
+        # Same rule as for copies: the market price that is seen on the page
+        # goes into the form as it is; FunPay adds its own fee on top.
         suggestion.notes.insert(0,
-            f"Ціна {suggestion.price} — твоя ціна у формі FunPay; покупці побачать "
-            f"≈{buyer_target} разом із комісією FunPay, як у конкурентів.")
+            f"Ціна {suggestion.price} — ціна з ринку, її вписано в поле «за штуку»; "
+            "комісію FunPay додасть сам.")
     return suggestion
 
 

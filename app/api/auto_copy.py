@@ -102,7 +102,7 @@ class CommonCriteriaUpdate(BaseModel):
 class AutoCopyRead(BaseModel):
     enabled: bool
     common: CommonCriteriaRead
-    # Copies cost the competitor's buyer price times this.
+    # The price of a copy: the price seen in the original times this.
     price_multiplier: Decimal
     currency: str | None
     funpay_configured: bool
@@ -267,7 +267,7 @@ def set_common_criteria(data: CommonCriteriaUpdate, db: Session = Depends(get_db
 
 @router.put("/price-multiplier", response_model=AutoCopyRead)
 def set_price_multiplier(data: MultiplierUpdate, db: Session = Depends(get_db)):
-    """Price of new copies = competitor buyer price x multiplier (every way of copying)."""
+    """Price of new copies = the price seen in the original x multiplier (every way of copying)."""
     app_settings = get_or_create_settings(db)
     app_settings.copy_price_multiplier = None if data.multiplier == 1 else data.multiplier
     db.commit()

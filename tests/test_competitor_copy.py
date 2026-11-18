@@ -201,7 +201,6 @@ def test_copy_stops_without_persisting_or_publishing_if_rewrite_fails(monkeypatc
     )
     monkeypatch.setattr(competitor_copy, "load_source_offer", lambda *args, **kwargs: source)
     monkeypatch.setattr(competitor_copy.publish_pacing, "ensure_allowed", lambda db: None)
-    monkeypatch.setattr(competitor_copy, "seller_price_for", lambda client, node, price, currency: price)
     monkeypatch.setattr(competitor_copy, "cached_page_and_form",
                         lambda client, category_id, node_id: (None, SimpleNamespace(get=lambda name: None)))
     monkeypatch.setattr(competitor_copy, "_map_source_params", lambda source, page, form: {})
@@ -352,7 +351,6 @@ def test_copy_with_reviewed_texts_skips_ai(monkeypatch):
         category="Cat", game="Game", node_id=44,
     )
     monkeypatch.setattr(competitor_copy.publish_pacing, "ensure_allowed", lambda db: None)
-    monkeypatch.setattr(competitor_copy, "seller_price_for", lambda client, node, price, currency: price)
     monkeypatch.setattr(competitor_copy, "cached_page_and_form",
                         lambda client, category_id, node_id: (None, SimpleNamespace(get=lambda name: None)))
     monkeypatch.setattr(competitor_copy, "load_source_offer", lambda *a, **k: source)
@@ -412,7 +410,6 @@ def test_copy_with_photos_uploads_them_and_publishes_with_their_ids(monkeypatch)
     monkeypatch.setattr(competitor_copy, "cached_page_and_form", lambda client, category_id, node_id: (None, form))
     monkeypatch.setattr(competitor_copy, "load_source_offer", lambda *a, **k: source)
     monkeypatch.setattr(competitor_copy, "_map_source_params", lambda s, p, f: {})
-    monkeypatch.setattr(competitor_copy, "seller_price_for", lambda client, node, price, currency: price)
     monkeypatch.setattr(competitor_copy, "get_readiness_errors", lambda db, draft: [])
     built = []
 

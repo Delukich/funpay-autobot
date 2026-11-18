@@ -433,10 +433,13 @@
           : null,
         el("p", { className: "muted" },
           `Ціна ${formatMoney(source.market.price, source.market.currency || "")}` +
-          (source.target_price !== null && Number(source.price_multiplier) !== 1
-            ? ` → твій лот ${formatMoney(source.target_price, source.market.currency || "")} (×${Number(source.price_multiplier)})`
-            : "") +
           (source.market.amount ? ` · наявність ${source.market.amount}` : "")),
+        source.target_price !== null
+          ? el("p", { className: "muted" },
+              `У поле «за штуку» піде ${formatMoney(source.target_price, source.market.currency || "")}` +
+              (Number(source.price_multiplier) !== 1 ? ` (×${Number(source.price_multiplier)})` : "") +
+              " — комісію FunPay додасть сам.")
+          : null,
         el("pre", { className: "copy-text" },
           [source.detail.short_description, source.detail.description].filter(Boolean).join("\n\n")),
       );
@@ -450,7 +453,7 @@
           setMessage(status, "Заповни назву й опис обома мовами.", "error");
           return;
         }
-        if (!confirm(t("Опублікувати на FunPay лот «{0}» за {1} для покупця? Лот одразу стане активним.",
+        if (!confirm(t("Опублікувати на FunPay лот «{0}» з ціною {1} у полі «за штуку»? Лот одразу стане активним.",
           body.ru.title, formatMoney(source.target_price ?? source.market.price, source.market.currency || "")))) return;
         publish.disabled = true;
         setMessage(status, "Публікую лот…");
@@ -494,7 +497,7 @@
     const priceText = offer ? formatMoney(Number(offer.price) * priceMultiplier(), analysis.currency || "") : "";
     if (!confirm(
       t("Опублікувати на FunPay власний лот — копію «{0}»", offer ? offer.title : button.dataset.offerId) +
-      (priceText ? " " + t("за {0} для покупця", priceText) : "") +
+      (priceText ? " " + t("з ціною {0} у полі «за штуку»", priceText) : "") +
       (priceMultiplier() !== 1 ? " " + t("(ціна конкурента ×{0})", priceMultiplier()) : "") +
       t("? AI перепише текст, лот одразу стане активним.")
     )) return;
