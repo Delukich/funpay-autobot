@@ -145,5 +145,9 @@
   "у категорії не лишилося лотів конкурентів, які вдалося б скопіювати (останній {0})": "no competitor offers in the category can be copied any more (last one {0})",
   "лоти конкурентів не вдалося скопіювати (останній {0}), спробую пізніше": "competitor offers could not be copied (last one {0}), will try later",
   "FunPay кілька разів поспіль показав сторінку без входу в акаунт. Або ключ FUNPAY_GOLDEN_KEY протермінувався, або FunPay тимчасово не впізнав сесію. Натисни «Перевірити з'єднання» в Налаштуваннях: якщо входу справді немає, скопіюй свіже значення cookie golden_key з funpay.com у .env і перезапусти застосунок.": "FunPay showed a page without a signed-in account several times in a row. Either the FUNPAY_GOLDEN_KEY has expired, or FunPay temporarily did not recognise the session. Press “Check connection” in Settings: if you really are signed out, copy the fresh golden_key cookie value from funpay.com into .env and restart the app.",
-  "FunPay {0} рази поспіль відповів помилкою: {1}": "FunPay answered with an error {0} times in a row: {1}"
+  "FunPay {0} рази поспіль відповів помилкою: {1}": "FunPay answered with an error {0} times in a row: {1}",
+  "Сервер фото FunPay відповів HTTP {0} на фото {1} з {2}.": "FunPay's image server answered HTTP {0} for photo {1} of {2}.",
+  "Не вдалося завантажити фото {0} з {1}: {2}.": "Could not download photo {0} of {1}: {2}.",
+  "FunPay відповів HTTP {0} на завантаження фото {1} з {2}.": "FunPay answered HTTP {0} to the upload of photo {1} of {2}.",
+  "немає зв'язку з FunPay ({0}).": "no connection to FunPay ({0})."
 }

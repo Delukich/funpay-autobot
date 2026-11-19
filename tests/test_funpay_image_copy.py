@@ -57,3 +57,47 @@ def test_copy_images_rejects_unsupported_or_oversized_content():
             oversized.copy_offer_images(["https://sfunpay.com/image.png"], 1706)
     finally:
         oversized.close()
+
+
+def test_an_upload_hit_by_rate_limit_is_retried_once(monkeypatch):
+    import app.integrations.funpay.client as client_module
+
+    monkeypatch.setattr(client_module, "UPLOAD_RETRY_SECONDS", 0)
+    answers = iter([429, 200])
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, content=PNG)
+        status = next(answers)
+        return httpx.Response(status, json={"fileId": 777} if status == 200 else {})
+
+    client = FunPayClient("test-cookie", transport=httpx.MockTransport(handler))
+    try:
+        assert client.copy_offer_images(["https://sfunpay.com/a.png"], 1706) == "777"
+    finally:
+        client.close()
+
+
+def test_photo_errors_are_short_and_name_the_status(monkeypatch):
+    import app.integrations.funpay.client as client_module
+
+    monkeypatch.setattr(client_module, "UPLOAD_RETRY_SECONDS", 0)
+
+    def rate_limited(request):
+        if request.method == "GET":
+            return httpx.Response(200, content=PNG)
+        return httpx.Response(429)
+
+    def missing(request):
+        return httpx.Response(404)
+
+    for handler, expected in ((rate_limited, "HTTP 429 на завантаження фото 1 з 2"),
+                              (missing, "HTTP 404 на фото 1 з 2")):
+        client = FunPayClient("test-cookie", transport=httpx.MockTransport(handler))
+        try:
+            with pytest.raises(FunPayPageError) as error:
+                client.copy_offer_images(["https://sfunpay.com/a.png", "https://sfunpay.com/b.png"], 1706)
+        finally:
+            client.close()
+        assert expected in str(error.value)
+        assert "mozilla" not in str(error.value).casefold()

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import time
 from html.parser import HTMLParser
 import json
 from urllib.parse import urlsplit
@@ -56,6 +57,10 @@ def _wait_turn(request: httpx.Request) -> None:
 def _observe(response: httpx.Response) -> None:
     if is_funpay_host(response.request.url.host):
         THROTTLE.observe(response.status_code)
+
+
+UPLOAD_ATTEMPTS = 2
+UPLOAD_RETRY_SECONDS = 3.0
 
 
 class FunPayClient:
@@ -258,19 +263,38 @@ class FunPayClient:
         if len(image_urls) > self.MAX_OFFER_IMAGES:
             raise FunPayPageError("У лоті більше фото, ніж можна безпечно перенести.")
         image_ids = []
+        total = len(image_urls)
         for index, url in enumerate(image_urls, start=1):
-            data, content_type, extension = self._download_offer_image(url)
-            response = self.http.post(
-                f"{self.BASE_URL}file/addOfferImage",
-                data={"file_id": "0"},
-                files={"file": (f"image-{index}{extension}", data, content_type)},
-                headers={
-                    "Accept": "*/*",
-                    "X-Requested-With": "XMLHttpRequest",
-                    "Referer": self.offer_edit_url(node_id),
-                },
-            )
-            response.raise_for_status()
+            try:
+                data, content_type, extension = self._download_offer_image(url)
+            except httpx.HTTPStatusError as exc:
+                raise FunPayPageError(
+                    f"Сервер фото FunPay відповів HTTP {exc.response.status_code} на фото {index} з {total}."
+                ) from exc
+            except httpx.TransportError as exc:
+                raise FunPayPageError(
+                    f"Не вдалося завантажити фото {index} з {total}: {type(exc).__name__}."
+                ) from exc
+            for attempt in range(1, UPLOAD_ATTEMPTS + 1):
+                response = self.http.post(
+                    f"{self.BASE_URL}file/addOfferImage",
+                    data={"file_id": "0"},
+                    files={"file": (f"image-{index}{extension}", data, content_type)},
+                    headers={
+                        "Accept": "*/*",
+                        "X-Requested-With": "XMLHttpRequest",
+                        "Referer": self.offer_edit_url(node_id),
+                    },
+                )
+                if response.status_code != 429 or attempt == UPLOAD_ATTEMPTS:
+                    break
+                # Several photos in a row can hit FunPay's request limit: wait
+                # a moment (the shared request queue slows down too) and retry.
+                time.sleep(UPLOAD_RETRY_SECONDS)
+            if response.status_code >= 400:
+                raise FunPayPageError(
+                    f"FunPay відповів HTTP {response.status_code} на завантаження фото {index} з {total}."
+                )
             try:
                 result = response.json()
                 image_id = result.get("fileId") if isinstance(result, dict) else None

@@ -3,6 +3,8 @@
 import re
 import time
 import unicodedata
+
+import httpx
 from dataclasses import replace
 from decimal import Decimal
 from app.core.config import settings
@@ -41,6 +43,15 @@ class AIGenerationError(ServiceError):
 def _key(value: str) -> str:
     value = unicodedata.normalize("NFKC", value).casefold().strip()
     return " ".join(value.rstrip(":").split())
+
+
+def _readable(exc: Exception) -> str:
+    """A short reason without the long technical text httpx puts in its errors."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"FunPay відповів HTTP {exc.response.status_code}."
+    if isinstance(exc, httpx.TransportError):
+        return f"немає зв'язку з FunPay ({type(exc).__name__})."
+    return str(exc)
 
 
 # Stock of a copy when the original does not show any quantity.
@@ -474,7 +485,7 @@ def _copy_and_publish_source_offer_locked(
         except Exception as exc:
             # Do not create a listing with missing or partially transferred
             # photos. No offer-save request has been sent at this point.
-            raise ServiceError(f"Не вдалося перенести фото конкурента: {exc}", 502) from exc
+            raise ServiceError(f"Не вдалося перенести фото конкурента: {_readable(exc)}", 502) from exc
         if not copied_images:
             raise ServiceError("FunPay не повернув ID перенесених фото; публікацію зупинено.", 502)
         draft.images = copied_images

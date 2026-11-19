@@ -274,6 +274,14 @@ def test_an_offer_that_keeps_failing_on_funpay_is_skipped(env, monkeypatch):
     assert 1 in env.entry(a).skipped_offer_ids
 
 
+def test_photo_upload_rate_limit_pauses_instead_of_skipping_the_offer(env):
+    a = env.catalog["active"]
+    env.behaviour[1] = (ServiceError(
+        "Не вдалося перенести фото конкурента: FunPay відповів HTTP 429 на завантаження фото 1 з 2.", 502), False)
+    assert "rate limit" in env.tick()
+    assert 1 not in (env.entry(a).skipped_offer_ids or [])
+
+
 def test_funpay_429_pauses_everything(env):
     from app.services.funpay_publisher import TransientPublishError
     env.behaviour[1] = (TransientPublishError("FunPay відповів HTTP 429."), False)
