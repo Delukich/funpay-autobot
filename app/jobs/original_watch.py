@@ -7,11 +7,12 @@ from app.core.config import settings
 from app.db.session import SessionLocal
 from app.integrations.funpay.client import FunPayClient
 from app.services import original_watch
+from app.services.rate_limit import RateLimitBackoff
 from app.services.notifications import notify
 
 logger = logging.getLogger(__name__)
 
-RATE_LIMIT_PAUSE_SECONDS = 15 * 60
+_backoff = RateLimitBackoff()
 
 
 def _mode() -> str:
@@ -30,6 +31,7 @@ async def original_watch_loop() -> None:
         return
     tick = max(1, settings.ORIGINAL_WATCH_TICK_SECONDS)
     batch_size = max(1, min(1000, settings.ORIGINAL_WATCH_BATCH_SIZE))
+    await asyncio.sleep(max(0, settings.BACKGROUND_START_STAGGER_SECONDS))
     logger.info("Original watch loop started (idle until a mode is chosen in Settings).")
     while True:
         pause = tick
@@ -44,7 +46,7 @@ async def original_watch_loop() -> None:
                         f" ({'; '.join(result.notes)})" if result.notes else "",
                     )
                 if result.rate_limited:
-                    pause = RATE_LIMIT_PAUSE_SECONDS
+                    pause = _backoff.next_pause().total_seconds()
                 elif result.checked >= batch_size:
                     # A full batch means the due queue may still have work.
                     # Continue promptly; per-request pacing remains enforced.

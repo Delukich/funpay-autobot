@@ -41,6 +41,7 @@ from app.services.funpay_publisher import (
     funpay_errors,
 )
 from app.services.market import COPY_SORTS, MarketError, OfferFilter, copy_candidates
+from app.services.rate_limit import RateLimitBackoff
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +59,9 @@ SAME_SKIP_REASON_STOP = 3
 OFFER_FAILURES_BEFORE_SKIP = 3
 AI_RETRY = timedelta(minutes=10)
 FUNPAY_RETRY = timedelta(minutes=5)
-# FunPay answered 429 Too Many Requests: the whole account is throttled.
-FUNPAY_RATE_LIMIT_PAUSE = timedelta(minutes=15)
+# FunPay answered 429 Too Many Requests: the whole account is throttled; the
+# pause grows 3 -> 6 -> 15 minutes while it keeps happening.
+_rate_limit_backoff = RateLimitBackoff()
 
 _own_user_id: str | None = None
 _funpay_paused_until: datetime | None = None
@@ -90,14 +92,16 @@ def _is_rate_limited(message: str | None) -> bool:
 
 def _pause_funpay(message: str) -> str:
     global _funpay_paused_until
-    _funpay_paused_until = _now() + FUNPAY_RATE_LIMIT_PAUSE
-    logger.warning("Auto-copy paused for %s: FunPay rate limit (%s).", FUNPAY_RATE_LIMIT_PAUSE, message)
+    pause = _rate_limit_backoff.next_pause()
+    _funpay_paused_until = _now() + pause
+    logger.warning("Auto-copy paused for %s: FunPay rate limit (%s).", pause, message)
     return "FunPay rate limit (HTTP 429): auto-copy paused"
 
 
 def reset_state() -> None:
     global _funpay_paused_until
     _funpay_paused_until = None
+    _rate_limit_backoff.reset()
     _skip_streaks.clear()
     _offer_failures.clear()
 

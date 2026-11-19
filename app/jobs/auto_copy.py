@@ -36,6 +36,8 @@ async def auto_copy_loop() -> None:
         logger.warning("FUNPAY_GOLDEN_KEY is not set: auto-copy is not started.")
         return
     interval = max(5, settings.AUTO_COPY_TICK_SECONDS)
+    # Last of the three background jobs to start (see BACKGROUND_START_STAGGER_SECONDS).
+    await asyncio.sleep(max(0, 2 * settings.BACKGROUND_START_STAGGER_SECONDS))
     logger.info("Auto-copy loop started (checks every %s s).", interval)
     while True:
         try:

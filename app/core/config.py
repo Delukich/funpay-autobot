@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     PUBLISH_DAILY_LIMIT: int = 50
     # How often the auto-copy loop checks whether it may publish the next offer.
     AUTO_COPY_TICK_SECONDS: int = 20
+    # The monitor, the original watch and auto-copy start this many seconds
+    # after each other, so FunPay does not see a burst of requests (HTTP 429).
+    BACKGROUND_START_STAGGER_SECONDS: int = 25
 
     # Watching the originals of copied lots (mode is chosen in Settings).
     # Each original is checked at most this often; a missing one is rechecked
