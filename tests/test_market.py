@@ -218,7 +218,6 @@ def test_market_api(client, aion_category, monkeypatch):
         json={"product_id": product["id"], "params": {"level": "63"}},
     )
     assert suggestion.status_code == 200, suggestion.text
-    # Market median 20.00 is a buyer price; with a 25 % fee the seller price is 16.00.
     assert suggestion.json()["price"] == "20.00"  # the market price is entered as it is
     assert "ціна з ринку" in suggestion.json()["notes"][0]
     assert suggestion.json()["comparable"]["count"] == 3
@@ -497,3 +496,43 @@ def test_category_filters_without_label_use_placeholder_and_buttons():
     assert page.value_labels["method"] == {"Подарком": "Подарунком"}
     assert page.value_labels["type"] == {"Акции": "Акции"}
     assert "sort" not in page.labels and len(page.value_labels) == 2
+
+
+class RateLimitedOnce(FakeClient):
+    """Answers 429 to the first `failures` category page requests."""
+
+    failures = 0
+    attempts = 0
+
+    def __init__(self, key):
+        super().__init__()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def get_category_page(self, node_id):
+        import httpx
+
+        type(self).attempts += 1
+        if type(self).attempts <= type(self).failures:
+            request = httpx.Request("GET", "https://funpay.com/")
+            raise httpx.HTTPStatusError("429", request=request, response=httpx.Response(429, request=request))
+        return super().get_category_page(node_id)
+
+
+@pytest.mark.parametrize("failures, status", [(2, 200), (99, 502)])
+def test_analysis_retries_a_short_rate_limit(client, aion_category, monkeypatch, failures, status):
+    from app.api import market as market_api
+
+    monkeypatch.setattr(deps.settings, "FUNPAY_GOLDEN_KEY", "key")
+    monkeypatch.setattr(market_api, "RATE_LIMIT_RETRY_DELAYS", (0.0, 0.0))
+    RateLimitedOnce.failures, RateLimitedOnce.attempts = failures, 0
+    monkeypatch.setattr(deps, "FunPayClient", RateLimitedOnce)
+
+    response = client.post(f"/api/market/{aion_category}/analysis", json={})
+
+    assert response.status_code == status, response.text
+    assert RateLimitedOnce.attempts == min(failures + 1, 3)

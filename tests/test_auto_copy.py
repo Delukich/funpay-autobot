@@ -235,7 +235,8 @@ def test_auto_copy_page_renders(client):
     assert "Черга категорій" in page.text and "/api/auto-copy" in page.text
 
 
-def test_same_skip_reason_three_times_stops_category(env):
+def test_same_skip_reason_three_times_stops_category(env, monkeypatch):
+    monkeypatch.setattr(auto_copy, "CANDIDATES_PER_TICK", 2)
     a, b = env.catalog["active"], env.catalog["inactive"]
     env.candidates[a] = [offer(i) for i in range(1, 6)]
     for i in range(1, 6):
@@ -247,6 +248,30 @@ def test_same_skip_reason_three_times_stops_category(env):
     assert "3 лоти поспіль" in env.entry(a).last_error
     assert env.calls[-1] == (b, 10)
     assert (a, 4) not in env.calls
+
+
+def test_several_unsuitable_offers_are_tried_in_one_tick(env):
+    a = env.catalog["active"]
+    env.candidates[a] = [offer(i) for i in range(1, 8)]
+    env.behaviour[1] = (ServiceError("Параметр A не підходить", 422), False)
+    env.behaviour[2] = (ServiceError("Параметр B не підходить", 422), False)
+    env.behaviour[3] = (ServiceError("Параметр C не підходить", 422), False)
+    env.tick()  # three different reasons: nothing stops, the fourth offer is copied
+    assert env.entry(a).status == "active"
+    assert (a, 4) in env.calls
+
+
+def test_an_offer_that_keeps_failing_on_funpay_is_skipped(env, monkeypatch):
+    monkeypatch.setattr(auto_copy, "FUNPAY_RETRY", timedelta(0))
+    a = env.catalog["active"]
+    env.candidates[a] = [offer(1), offer(2)]
+    env.behaviour[1] = (ServiceError("Не вдалося перенести фото конкурента: збій", 502), False)
+    env.tick()
+    env.tick()
+    assert env.calls.count((a, 1)) == 2 and (a, 2) not in env.calls  # still retried
+    env.tick()  # third failure: offer 1 is skipped and offer 2 is copied at once
+    assert (a, 2) in env.calls
+    assert 1 in env.entry(a).skipped_offer_ids
 
 
 def test_funpay_429_pauses_everything(env):

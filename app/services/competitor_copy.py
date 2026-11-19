@@ -43,6 +43,10 @@ def _key(value: str) -> str:
     return " ".join(value.rstrip(":").split())
 
 
+# Stock of a copy when the original does not show any quantity.
+DEFAULT_AMOUNT = 1
+
+
 def _parse_amount(raw: str | None) -> int:
     """Accept an integer or conventional thousands grouping; reject ambiguity."""
     if not raw:
@@ -397,7 +401,14 @@ def _copy_and_publish_source_offer_locked(
     # Packages/services (boosts, fixed diamond packs) have no quantity field.
     # Account categories show no stock in the list: take it from the offer page.
     raw_amount = source.market.amount or _detail_amount(source.detail.params)
-    amount = _parse_amount(raw_amount) if form.get("amount") is not None else None
+    if form.get("amount") is None:
+        amount = None
+    elif raw_amount and raw_amount.strip():
+        amount = _parse_amount(raw_amount)
+    else:
+        # No quantity is shown anywhere (typical for single accounts): it is
+        # one item for sale. A quantity that IS shown but unreadable still stops.
+        amount = DEFAULT_AMOUNT
     # One rule everywhere: the price seen in the original lot x the multiplier
     # goes into the "price per piece" field as it is; FunPay adds its own fee
     # on top of it.

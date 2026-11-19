@@ -26,7 +26,7 @@ Entry point: `competitor_copy.copy_and_publish_source_offer`. The pipeline is or
 3. Check pacing (pause + daily limit) – refused attempts cost no AI quota.
 4. Load the cached category page and the live offer form, then the competitor's offer page.
 5. Map the competitor's parameters onto the form fields. A parameter is transferred only when its id and label are both confirmed by the form; unknown values are never guessed.
-6. Compute the price (see below) and the stock.
+6. Compute the price (see below) and the stock. The stock is read from the category list or the offer page; when the original shows none (typical for single accounts) it is 1.
 7. Generate Russian and English texts in **one** AI request.
 8. Fit the description to FunPay's 30-line limit.
 9. Validate the full payload against the real form (required fields).

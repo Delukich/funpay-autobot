@@ -22,8 +22,12 @@ from app.services.market import (
 from app.services.offer_source import load_source_offer
 from app.services.competitor_copy import copy_and_publish_source_offer
 from app.services.app_settings import copy_target_price, price_multiplier
+from app.services.rate_limit import DEFAULT_DELAYS, call_with_rate_limit_retry
 
 logger = logging.getLogger(__name__)
+
+# Waits before retrying a 429 from FunPay (see app/services/rate_limit.py).
+RATE_LIMIT_RETRY_DELAYS = DEFAULT_DELAYS
 
 router = APIRouter(prefix="/api/market", tags=["Market"])
 
@@ -202,8 +206,11 @@ def load_analysis(
     refresh: bool = False,
     filters: OfferFilter | None = None,
 ) -> MarketAnalysis:
-    with funpay_client() as client, funpay_errors():
-        return analyze_category(db, client, category_id, use_cache=not refresh, filters=filters)
+    with funpay_client() as client:
+        return call_with_rate_limit_retry(
+            lambda: analyze_category(db, client, category_id, use_cache=not refresh, filters=filters),
+            RATE_LIMIT_RETRY_DELAYS,
+        )
 
 
 @router.get(

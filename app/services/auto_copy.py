@@ -50,9 +50,12 @@ LIMIT_KEYWORDS = (
 )
 SAVE_FAILURES_AS_LIMIT = 2
 # Unsuitable offers tried per tick; each costs a few FunPay page loads.
-CANDIDATES_PER_TICK = 2
+CANDIDATES_PER_TICK = 4
 # The same skip reason this many times in a row = the category itself does not fit.
 SAME_SKIP_REASON_STOP = 3
+# The same offer failing with a FunPay-side error (photos, broken page...) this
+# many times in a row is skipped, so one bad offer cannot block the category.
+OFFER_FAILURES_BEFORE_SKIP = 3
 AI_RETRY = timedelta(minutes=10)
 FUNPAY_RETRY = timedelta(minutes=5)
 # FunPay answered 429 Too Many Requests: the whole account is throttled.
@@ -62,6 +65,8 @@ _own_user_id: str | None = None
 _funpay_paused_until: datetime | None = None
 # category_id -> recent skip reasons (in memory; a restart just starts over).
 _skip_streaks: dict[int, list[str]] = {}
+# (category_id, offer_id) -> consecutive FunPay-side failures of that offer.
+_offer_failures: dict[tuple[int, int], int] = {}
 
 
 def _now() -> datetime:
@@ -94,6 +99,7 @@ def reset_state() -> None:
     global _funpay_paused_until
     _funpay_paused_until = None
     _skip_streaks.clear()
+    _offer_failures.clear()
 
 
 FIELD_ERROR_MARKERS = (
@@ -376,8 +382,19 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
                 db.commit()
                 return f"category {entry.category_id}: save refused"
             if exc.status_code not in (404, 422):
-                # FunPay failed (broken page, 5xx, wrong page under load): not the
-                # offer's fault - keep it and retry the category later.
+                # FunPay failed (broken page, 5xx, wrong page under load): usually
+                # not the offer's fault - retry the category later. But the same
+                # offer failing again and again (e.g. its photos cannot be moved)
+                # would block the whole category, so it is skipped after a few tries.
+                key = (entry.category_id, offer.offer_id)
+                _offer_failures[key] = _offer_failures.get(key, 0) + 1
+                if _offer_failures[key] >= OFFER_FAILURES_BEFORE_SKIP:
+                    _offer_failures.pop(key, None)
+                    _skip(entry, offer.offer_id,
+                          f"FunPay {OFFER_FAILURES_BEFORE_SKIP} рази поспіль відповів помилкою: {message}",
+                          streak=False)
+                    db.commit()
+                    continue
                 entry.next_try_at = _now() + FUNPAY_RETRY
                 entry.last_error = f"FunPay: {message}"[:2000]
                 db.commit()
@@ -399,6 +416,7 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
         entry.save_failures = 0
         entry.last_error = None
         _skip_streaks.pop(entry.category_id, None)
+        _offer_failures.pop((entry.category_id, offer.offer_id), None)
         if entry.target_count is not None and copied_count(db, entry.category_id) >= entry.target_count:
             _finish(entry, AUTO_COPY_DONE, None)
         db.commit()
