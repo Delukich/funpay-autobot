@@ -22,6 +22,16 @@ def interface_language_from_the_browser_only(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_request_spacing_in_tests():
+    """The shared FunPay request queue never makes the tests wait."""
+    from app.integrations.funpay.throttle import THROTTLE
+
+    THROTTLE.reset(0)
+    yield
+    THROTTLE.reset(0)
+
+
+@pytest.fixture(autouse=True)
 def clean_publish_pacing():
     # Offer saves recorded in one test must not pace the next one.
     publish_pacing.reset()

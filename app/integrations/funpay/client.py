@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.integrations.funpay.offer_detail import OfferDetail, parse_offer_detail
+from app.integrations.funpay.throttle import THROTTLE, is_funpay_host
 
 from app.integrations.funpay.offers import (
     FunPayPageError,
@@ -45,6 +46,16 @@ class FunPayAccountInfo:
     @property
     def authenticated(self) -> bool:
         return self.user_id > 0
+
+
+def _wait_turn(request: httpx.Request) -> None:
+    if is_funpay_host(request.url.host):
+        THROTTLE.acquire()
+
+
+def _observe(response: httpx.Response) -> None:
+    if is_funpay_host(response.request.url.host):
+        THROTTLE.observe(response.status_code)
 
 
 class FunPayClient:
@@ -92,6 +103,9 @@ class FunPayClient:
                 headers={"User-Agent": "Mozilla/5.0"},
                 cookies={"golden_key": self._golden_key},
                 transport=self._transport,
+                # Every request to funpay.com waits for its turn in one queue
+                # shared by the whole process (see throttle.py).
+                event_hooks={"request": [_wait_turn], "response": [_observe]},
             )
         return self._http
 

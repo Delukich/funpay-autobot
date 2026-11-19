@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     # The monitor, the original watch and auto-copy start this many seconds
     # after each other, so FunPay does not see a burst of requests (HTTP 429).
     BACKGROUND_START_STAGGER_SECONDS: int = 25
+    # Smallest gap between any two requests to funpay.com from this program
+    # (all jobs, the panel and the bot together); it grows after HTTP 429.
+    FUNPAY_MIN_REQUEST_INTERVAL_SECONDS: float = 0.25
 
     # Watching the originals of copied lots (mode is chosen in Settings).
     # Each original is checked at most this often; a missing one is rechecked

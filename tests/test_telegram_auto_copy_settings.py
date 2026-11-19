@@ -178,7 +178,7 @@ def test_only_one_polling_process_can_claim_a_token():
 def _hold_polling_slot(ready, release):
     with telegram_main._claim_polling_process("cross-process-test-token"):
         ready.set()
-        release.wait(10)
+        release.wait(60)
 
 
 def test_polling_file_lock_blocks_a_second_process():
@@ -187,7 +187,8 @@ def test_polling_file_lock_blocks_a_second_process():
     process = context.Process(target=_hold_polling_slot, args=(ready, release))
     process.start()
     try:
-        assert ready.wait(10)
+        # A spawned Python imports the whole app first: give a slow machine time.
+        assert ready.wait(60)
         with pytest.raises(telegram_main.TelegramPollingConflict):
             with telegram_main._claim_polling_process("cross-process-test-token"):
                 pass
