@@ -381,7 +381,7 @@ def test_invalid_new_target_keeps_waiting(db):
 # --- preview -----------------------------------------------------------------------------
 
 def fake_funpay(monkeypatch, ranked):
-    monkeypatch.setattr(api, "candidate_overview", lambda db, client, cid, filters, sort:
+    monkeypatch.setattr(api, "candidate_overview", lambda db, client, cid, filters, sort, **kwargs:
                         CandidateOverview(total=20, matched=len(ranked), excluded={}, ranked=ranked))
     monkeypatch.setattr(api, "own_seller_id", lambda client: "999")
     monkeypatch.setattr(api, "funpay_client", lambda: contextlib.nullcontext(Client()))

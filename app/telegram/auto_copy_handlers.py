@@ -777,15 +777,20 @@ async def _clear_blocklist(callback, state, entry_id):
 
 async def _sort_screen(callback, state, entry_id):
     entry_id = int(entry_id)
-    entry = _criteria_target(await service.get_overview(), entry_id)
-    await _show(
-        callback,
-        f"<b>↕️ Порядок вибору лотів</b> — {escape(_target_name(entry))}\n\n"
-        "Найсильніші продавці — рейтинг × кількість відгуків, онлайн, автовидача "
-        "(не більше 2 лотів від одного продавця).\n"
-        "Найдешевші — за зростанням ціни.\nНайбільше відгуків — продавці з найбільшою кількістю відгуків.",
-        auto_copy_sort_keyboard(entry_id, entry.sort_by),
-    )
+    overview = await service.get_overview()
+    entry = _criteria_target(overview, entry_id)
+    per_seller = overview.max_offers_per_seller
+    lines = [
+        f"<b>↕️ Порядок вибору лотів</b> — {escape(_target_name(entry))}",
+        "",
+        "Найсильніші продавці — рейтинг × кількість відгуків, онлайн, автовидача.",
+        "Найдешевші — за зростанням ціни.",
+        "Найбільше відгуків — продавці з найбільшою кількістю відгуків.",
+        "",
+        f"Від одного продавця — не більше {per_seller} лотів (змінюється у вебпанелі)."
+        if per_seller else "Від одного продавця — без обмеження (змінюється у вебпанелі).",
+    ]
+    await _show(callback, "\n".join(lines), auto_copy_sort_keyboard(entry_id, entry.sort_by))
 
 
 async def _set_sort(callback, state, entry_id, key):

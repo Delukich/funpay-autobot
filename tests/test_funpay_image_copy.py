@@ -101,3 +101,49 @@ def test_photo_errors_are_short_and_name_the_status(monkeypatch):
             client.close()
         assert expected in str(error.value)
         assert "mozilla" not in str(error.value).casefold()
+
+
+def test_a_refused_upload_shows_funpays_own_reason():
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, content=PNG)
+        return httpx.Response(400, json={"msg": "Файл занадто великий"})
+
+    client = FunPayClient("test-cookie", transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(FunPayPageError, match="HTTP 400 на завантаження фото 1 з 1: Файл занадто великий"):
+            client.copy_offer_images(["https://sfunpay.com/a.png"], 1706)
+    finally:
+        client.close()
+
+
+def test_photos_are_uploaded_with_a_pause_between_them(monkeypatch):
+    import app.integrations.funpay.client as client_module
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "PHOTO_UPLOAD_PAUSE_SECONDS", 4)
+    pauses = []
+    monkeypatch.setattr(client_module.time, "sleep", pauses.append)
+    file_ids = iter(range(1, 10))
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, content=PNG)
+        return httpx.Response(200, json={"fileId": next(file_ids)})
+
+    client = FunPayClient("test-cookie", transport=httpx.MockTransport(handler))
+    try:
+        urls = [f"https://sfunpay.com/{n}.png" for n in range(3)]
+        assert client.copy_offer_images(urls, 1706) == "1,2,3"
+    finally:
+        client.close()
+    assert len(pauses) == 2  # between photos, not before the first
+    assert all(4 <= pause <= 6 for pause in pauses)
+
+
+def test_no_pause_when_the_setting_is_zero(monkeypatch):
+    import app.integrations.funpay.client as client_module
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "PHOTO_UPLOAD_PAUSE_SECONDS", 0)
+    assert client_module.photo_upload_pause() == 0

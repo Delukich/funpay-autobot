@@ -207,5 +207,11 @@
   " (×{0})": " (×{0})",
   " — комісію FunPay додасть сам.": " — FunPay adds its fee on top.",
   "з ціною {0} у полі «за штуку»": "with the price {0} in the “per piece” field",
-  "Опублікувати на FunPay лот «{0}» з ціною {1} у полі «за штуку»? Лот одразу стане активним.": "Publish the listing “{0}” on FunPay with the price {1} in the “per piece” field? The listing will be active at once."
+  "Опублікувати на FunPay лот «{0}» з ціною {1} у полі «за штуку»? Лот одразу стане активним.": "Publish the listing “{0}” on FunPay with the price {1} in the “per piece” field? The listing will be active at once.",
+  "Збережено. Якщо фото не перенесуться, лот опублікується без них.": "Saved. If the photos cannot be moved, the lot is published without them.",
+  "Збережено. Лоти публікуються лише з фото конкурента.": "Saved. Lots are published only with the competitor's photos.",
+  "(не більше {0} лотів від одного продавця).": "(no more than {0} listings per seller).",
+  "рейтинг × кількість відгуків, онлайн, автовидача": "rating × number of reviews, online, auto-delivery",
+  "Вкажи ціле число від 0 до 50.": "Enter a whole number from 0 to 50.",
+  "Пауза має бути від 0 до 120 секунд.": "The pause must be from 0 to 120 seconds."
 }

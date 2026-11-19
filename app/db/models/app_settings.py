@@ -40,6 +40,13 @@ class AppSettings(Base):
     # Telegram messages of the original watch; both are on unless switched off.
     notify_original_gone: Mapped[bool] = mapped_column(default=True, server_default="true")
     notify_replaced: Mapped[bool] = mapped_column(default=True, server_default="true")
+    # When the competitor's photos cannot be moved to our account, publish the
+    # copy without photos instead of skipping it (off: a copy always has them).
+    copy_without_photos_on_failure: Mapped[bool] = mapped_column(default=False, server_default="false")
+    # Seconds between two photo uploads of one copy; None = PHOTO_UPLOAD_PAUSE_SECONDS.
+    photo_upload_pause_seconds: Mapped[float | None] = mapped_column(nullable=True)
+    # At most this many offers of one seller are copied (0 = no limit); None = 2.
+    copy_max_per_seller: Mapped[int | None] = mapped_column(nullable=True)
     # A copy's price = the price seen in the original times this (None = 1, same price).
     copy_price_multiplier: Mapped[Decimal | None] = mapped_column(Numeric(6, 3), nullable=True)
     # Interface language (uk | en); None = chosen from the browser.

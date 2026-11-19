@@ -423,7 +423,7 @@ def test_copy_with_photos_uploads_them_and_publishes_with_their_ids(monkeypatch)
         pass
 
     class Client:
-        def copy_offer_images(self, urls, node_id):
+        def copy_offer_images(self, urls, node_id, pause_seconds=None):
             assert len(urls) == 2
             return "111,222"
 

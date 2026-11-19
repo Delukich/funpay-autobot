@@ -1,12 +1,13 @@
 """Create and immediately publish a safe, adapted copy of a market offer."""
 
+import logging
 import re
 import time
 import unicodedata
-
-import httpx
 from dataclasses import replace
 from decimal import Decimal
+
+import httpx
 from app.core.config import settings
 
 from sqlalchemy import func, select
@@ -17,7 +18,9 @@ from app.db.models import FunPayCategory, ListingDraft, Publication
 from app.db.models.category import CATEGORY_KIND_LOTS
 from app.db.session import engine
 from app.integrations.funpay.client import FunPayClient
-from app.services.app_settings import copy_target_price, price_multiplier, remember_funpay_currency
+from app.services.app_settings import (
+    copy_target_price, photo_upload_pause, price_multiplier, remember_funpay_currency,
+)
 from app.services.market import SPECIAL_FORM_FIELDS, cached_page_and_form
 from app.services.drafts import fit_description, get_readiness_errors
 from app.services.funpay_publisher import (
@@ -36,6 +39,9 @@ from app.services import publish_pacing
 NON_TRANSFERABLE_MARKET_PARAM_IDS = {"type"}
 
 
+logger = logging.getLogger(__name__)
+
+
 class AIGenerationError(ServiceError):
     """No AI provider produced the listing text (nothing was sent to FunPay)."""
 
@@ -43,6 +49,13 @@ class AIGenerationError(ServiceError):
 def _key(value: str) -> str:
     value = unicodedata.normalize("NFKC", value).casefold().strip()
     return " ".join(value.rstrip(":").split())
+
+
+def _without_photos_allowed(db: Session) -> bool:
+    from app.db.models import AppSettings
+
+    app = db.get(AppSettings, 1)
+    return bool(getattr(app, "copy_without_photos_on_failure", False))
 
 
 def _readable(exc: Exception) -> str:
@@ -479,15 +492,25 @@ def _copy_and_publish_source_offer_locked(
         )
 
     source_images = list(getattr(source.detail, "images", None) or [])
+    copied_images = None
     if source_images:
+        problem = None
         try:
-            copied_images = client.copy_offer_images(source_images, source.node_id)
+            copied_images = client.copy_offer_images(
+                source_images, source.node_id, pause_seconds=photo_upload_pause(db))
         except Exception as exc:
-            # Do not create a listing with missing or partially transferred
-            # photos. No offer-save request has been sent at this point.
-            raise ServiceError(f"Не вдалося перенести фото конкурента: {_readable(exc)}", 502) from exc
-        if not copied_images:
-            raise ServiceError("FunPay не повернув ID перенесених фото; публікацію зупинено.", 502)
+            problem = f"Не вдалося перенести фото конкурента: {_readable(exc)}"
+        if problem is None and not copied_images:
+            problem = "FunPay не повернув ID перенесених фото; публікацію зупинено."
+        if problem is not None:
+            # By default a copy is never published with missing photos (no
+            # offer-save request has been sent yet). With the option on, it is
+            # published without them - except on 429, which only means "wait".
+            if "429" in problem or not _without_photos_allowed(db):
+                raise ServiceError(problem, 502)
+            logger.warning("Offer %s is copied without photos: %s", offer_id, problem)
+            copied_images = None
+    if copied_images:
         draft.images = copied_images
         # PublishRequest is frozen: build a copy with the uploaded photo IDs.
         request = replace(request, images=copied_images)

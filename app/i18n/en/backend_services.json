@@ -149,5 +149,6 @@
   "Сервер фото FunPay відповів HTTP {0} на фото {1} з {2}.": "FunPay's image server answered HTTP {0} for photo {1} of {2}.",
   "Не вдалося завантажити фото {0} з {1}: {2}.": "Could not download photo {0} of {1}: {2}.",
   "FunPay відповів HTTP {0} на завантаження фото {1} з {2}.": "FunPay answered HTTP {0} to the upload of photo {1} of {2}.",
-  "немає зв'язку з FunPay ({0}).": "no connection to FunPay ({0})."
+  "немає зв'язку з FunPay ({0}).": "no connection to FunPay ({0}).",
+  "FunPay відповів HTTP {0} на завантаження фото {1} з {2}: {3}": "FunPay answered HTTP {0} to the upload of photo {1} of {2}: {3}"
 }

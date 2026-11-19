@@ -68,6 +68,41 @@
     <p id="multiplier-message" class="message" role="status"></p>
   </details>
 
+  <details id="photos-box" class="pacing-box">
+    <summary>{{ _("Фото копій") }}</summary>
+    <p class="field-hint">{{ _("Фото лота конкурента переносяться у твій акаунт. Якщо FunPay їх не приймає, лот за замовчуванням не публікується.") }}</p>
+    <label class="check">
+      <input id="photos-fallback" type="checkbox" />
+      {{ _("Якщо фото не переносяться — публікувати без фото") }}
+    </label>
+    <form id="photo-pause-form" class="form-grid">
+      <div class="field">
+        <label for="photo-pause">{{ _("Пауза між фото, секунд") }}</label>
+        <input id="photo-pause" type="number" min="0" max="120" step="1" required />
+        <p class="field-hint">{{ _("Між завантаженнями фото одного лота (випадково до ×1.5). 0 — без паузи. Довша пауза зменшує ризик, що FunPay заблокує завантаження файлів.") }}</p>
+      </div>
+      <div class="actions span-all">
+        <button type="submit" class="btn-primary">{{ _("Зберегти") }}</button>
+      </div>
+    </form>
+    <p id="photos-message" class="message" role="status"></p>
+  </details>
+
+  <details id="per-seller-box" class="pacing-box">
+    <summary>{{ _("Лотів від одного продавця") }}</summary>
+    <p class="field-hint">{{ _("Скільки лотів одного продавця можна скопіювати в категорії. Діє для будь-якого порядку вибору. 0 — без обмеження.") }}</p>
+    <form id="per-seller-form" class="form-grid">
+      <div class="field">
+        <label for="per-seller">{{ _("Не більше лотів від продавця") }}</label>
+        <input id="per-seller" type="number" min="0" max="50" step="1" required />
+      </div>
+      <div class="actions span-all">
+        <button type="submit" class="btn-primary">{{ _("Зберегти") }}</button>
+      </div>
+    </form>
+    <p id="per-seller-message" class="message" role="status"></p>
+  </details>
+
   <details id="common-box" class="pacing-box">
     <summary>{{ _("Загальні критерії (для всіх категорій)") }}</summary>
     <p class="field-hint">{{ _("Діють для всіх категорій без власних критеріїв.") }}</p>
@@ -128,7 +163,7 @@
     auto: "без автовидачі", rental: "оренда", price: "ціна",
   };
   const SORT_HINTS = {
-    strongest: "рейтинг × кількість відгуків, онлайн, автовидача; не більше 2 лотів від одного продавця",
+    strongest: "рейтинг × кількість відгуків, онлайн, автовидача",
     cheapest: "від найнижчої ціни до найвищої",
     reviews: "продавці з найбільшою кількістю відгуків першими",
   };
@@ -280,6 +315,15 @@
     multiplierInput.value = Number(value);
     showMultiplierExample();
   }
+  document.getElementById("photos-box").addEventListener("toggle", (event) => {
+    if (event.target.open && state) {
+      document.getElementById("photo-pause").value = Math.round(Number(state.photo_upload_pause_seconds));
+    }
+  });
+  document.getElementById("per-seller-box").addEventListener("toggle", (event) => {
+    if (event.target.open && state) document.getElementById("per-seller").value = state.max_offers_per_seller;
+  });
+
   document.getElementById("multiplier-box").addEventListener("toggle", (event) => {
     if (event.target.open && state) fillMultiplierForm(state.price_multiplier);
   });
@@ -299,6 +343,60 @@
       fillMultiplierForm(state.price_multiplier);
       render();
       setMessage(message, "Збережено. Нові копії матимуть таку ціну.", "success");
+    } catch (error) {
+      setMessage(message, error.message, "error");
+    }
+  });
+
+  document.getElementById("photos-fallback").addEventListener("change", async (event) => {
+    const message = document.getElementById("photos-message");
+    try {
+      state = await requestJson("/api/auto-copy/photos", {
+        method: "PUT", body: { copy_without_photos: event.target.checked },
+      });
+      render();
+      setMessage(message, event.target.checked
+        ? "Збережено. Якщо фото не перенесуться, лот опублікується без них."
+        : "Збережено. Лоти публікуються лише з фото конкурента.", "success");
+    } catch (error) {
+      event.target.checked = !event.target.checked;
+      setMessage(message, error.message, "error");
+    }
+  });
+
+  document.getElementById("photo-pause-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const message = document.getElementById("photos-message");
+    const value = Number(document.getElementById("photo-pause").value);
+    if (!(value >= 0 && value <= 120)) {
+      setMessage(message, "Пауза має бути від 0 до 120 секунд.", "error");
+      return;
+    }
+    try {
+      state = await requestJson("/api/auto-copy/photos", {
+        method: "PUT", body: { photo_upload_pause_seconds: value },
+      });
+      render();
+      setMessage(message, "Збережено.", "success");
+    } catch (error) {
+      setMessage(message, error.message, "error");
+    }
+  });
+
+  document.getElementById("per-seller-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const message = document.getElementById("per-seller-message");
+    const value = Number(document.getElementById("per-seller").value);
+    if (!(Number.isInteger(value) && value >= 0 && value <= 50)) {
+      setMessage(message, "Вкажи ціле число від 0 до 50.", "error");
+      return;
+    }
+    try {
+      state = await requestJson("/api/auto-copy/per-seller", {
+        method: "PUT", body: { max_offers_per_seller: value },
+      });
+      render();
+      setMessage(message, "Збережено.", "success");
     } catch (error) {
       setMessage(message, error.message, "error");
     }
@@ -354,6 +452,14 @@
     document.getElementById("state-multiplier").textContent =
       multiplier === 1 ? "без націнки" : `×${multiplier}`;
     if (!document.getElementById("multiplier-box").open) fillMultiplierForm(multiplier);
+    document.getElementById("photos-fallback").checked = Boolean(state.copy_without_photos);
+    // Do not overwrite values the user is typing.
+    if (!document.getElementById("photos-box").open) {
+      document.getElementById("photo-pause").value = Math.round(Number(state.photo_upload_pause_seconds));
+    }
+    if (!document.getElementById("per-seller-box").open) {
+      document.getElementById("per-seller").value = state.max_offers_per_seller;
+    }
     const toggle = document.getElementById("toggle-button");
     toggle.textContent = state.enabled ? "Вимкнути автокопіювання" : "Увімкнути автокопіювання";
     toggle.className = state.enabled ? "btn-danger" : "btn-primary";
@@ -399,7 +505,9 @@
       `У категорії ${data.total} лотів інших продавців, під критерії підходить ${data.matched}`,
       excluded ? ` (відсіяно — ${excluded})` : "",
       `. У черзі на копіювання: ${data.queued}`,
-      entry.sort_by === "strongest" ? " (не більше 2 лотів від одного продавця)." : "."));
+      state.max_offers_per_seller > 0
+        ? " " + t("(не більше {0} лотів від одного продавця).", state.max_offers_per_seller)
+        : "."));
     if (!data.items.length) {
       box.append(el("p", { className: "muted", textContent: "Немає лотів, що підходять." }));
       return;

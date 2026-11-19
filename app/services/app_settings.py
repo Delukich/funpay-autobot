@@ -58,6 +58,29 @@ def price_multiplier(db: Session) -> Decimal:
     return Decimal(value) if value else Decimal("1")
 
 
+DEFAULT_MAX_PER_SELLER = 2
+MAX_PER_SELLER_LIMIT = 50
+MAX_PHOTO_PAUSE_SECONDS = 120
+
+
+def max_offers_per_seller(db: Session) -> int:
+    """How many offers of one seller may be copied; 0 = no limit."""
+    app = db.get(AppSettings, 1)
+    value = getattr(app, "copy_max_per_seller", None) if app else None
+    return DEFAULT_MAX_PER_SELLER if value is None else int(value)
+
+
+def photo_upload_pause(db: Session) -> float:
+    """Seconds between two photo uploads of one copy (UI value, else .env)."""
+    from app.core.config import settings
+
+    app = db.get(AppSettings, 1)
+    value = getattr(app, "photo_upload_pause_seconds", None) if app else None
+    if value is None:
+        value = getattr(settings, "PHOTO_UPLOAD_PAUSE_SECONDS", 5.0)
+    return max(0.0, float(value))
+
+
 def copy_target_price(competitor_price: Decimal, multiplier: Decimal) -> Decimal:
     """Price for the lot form of a copy: the price seen in the original x the multiplier."""
     return (Decimal(competitor_price) * Decimal(multiplier)).quantize(

@@ -20,9 +20,13 @@ from app.db.models.category import CATEGORY_KIND_LOTS
 from app.db.session import get_db
 from app.services import publish_pacing
 from app.services.app_settings import (
+    MAX_PER_SELLER_LIMIT,
+    MAX_PHOTO_PAUSE_SECONDS,
     MAX_PRICE_MULTIPLIER,
     MIN_PRICE_MULTIPLIER,
     funpay_currency,
+    max_offers_per_seller,
+    photo_upload_pause,
     price_multiplier,
 )
 from app.services.auto_copy import (
@@ -104,6 +108,12 @@ class AutoCopyRead(BaseModel):
     common: CommonCriteriaRead
     # The price of a copy: the price seen in the original times this.
     price_multiplier: Decimal
+    # Publish a copy without photos when they cannot be moved.
+    copy_without_photos: bool = False
+    # Seconds between two photo uploads of one copy.
+    photo_upload_pause_seconds: float = 5.0
+    # At most this many offers of one seller are copied; 0 = no limit.
+    max_offers_per_seller: int = 2
     currency: str | None
     funpay_configured: bool
     pacing: PacingRead
@@ -141,6 +151,15 @@ class MultiplierUpdate(BaseModel):
 
 class EnabledUpdate(BaseModel):
     enabled: bool
+
+
+class PhotosUpdate(BaseModel):
+    copy_without_photos: bool | None = None
+    photo_upload_pause_seconds: float | None = Field(default=None, ge=0, le=MAX_PHOTO_PAUSE_SECONDS)
+
+
+class PerSellerUpdate(BaseModel):
+    max_offers_per_seller: int = Field(ge=0, le=MAX_PER_SELLER_LIMIT)
 
 
 class CategoryCreate(BaseModel):
@@ -228,6 +247,9 @@ def get_auto_copy(db: Session = Depends(get_db)):
         enabled=app_settings.auto_copy_enabled,
         common=_common(db),
         price_multiplier=price_multiplier(db),
+        copy_without_photos=bool(app_settings.copy_without_photos_on_failure),
+        photo_upload_pause_seconds=photo_upload_pause(db),
+        max_offers_per_seller=max_offers_per_seller(db),
         currency=funpay_currency(db),
         funpay_configured=bool(settings.FUNPAY_GOLDEN_KEY),
         pacing=PacingRead(
@@ -270,6 +292,29 @@ def set_price_multiplier(data: MultiplierUpdate, db: Session = Depends(get_db)):
     """Price of new copies = the price seen in the original x multiplier (every way of copying)."""
     app_settings = get_or_create_settings(db)
     app_settings.copy_price_multiplier = None if data.multiplier == 1 else data.multiplier
+    db.commit()
+    return get_auto_copy(db)
+
+
+@router.put("/photos", response_model=AutoCopyRead)
+def set_photos(data: PhotosUpdate, db: Session = Depends(get_db)):
+    """Photos of copies: publish without them on failure, pause between uploads."""
+    app_settings = get_or_create_settings(db)
+    if data.copy_without_photos is not None:
+        app_settings.copy_without_photos_on_failure = data.copy_without_photos
+    if data.photo_upload_pause_seconds is not None:
+        app_settings.photo_upload_pause_seconds = data.photo_upload_pause_seconds
+    db.commit()
+    return get_auto_copy(db)
+
+
+@router.put("/per-seller", response_model=AutoCopyRead)
+def set_per_seller(data: PerSellerUpdate, db: Session = Depends(get_db)):
+    """At most this many offers of one seller are copied (0 = no limit)."""
+    app_settings = get_or_create_settings(db)
+    app_settings.copy_max_per_seller = data.max_offers_per_seller
+    # A higher limit can give exhausted categories new candidates.
+    _reopen_exhausted(_entries(db))
     db.commit()
     return get_auto_copy(db)
 
@@ -381,7 +426,8 @@ def preview_category(
     filters = entry_filter(entry, app_settings)
     sort = entry_sort(entry, app_settings)
     with funpay_client() as client, funpay_errors():
-        overview = candidate_overview(db, client, entry.category_id, filters, sort)
+        overview = candidate_overview(db, client, entry.category_id, filters, sort,
+                                      per_seller=max_offers_per_seller(db))
         own = own_seller_id(client)
     copied = already_copied(db, entry.category_id)
     skipped = set(entry.skipped_offer_ids or [])

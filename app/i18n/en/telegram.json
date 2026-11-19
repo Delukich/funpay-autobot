@@ -243,5 +243,11 @@
   "регіон гри (може бути порожнім)": "game region (may be empty)",
   "ціна продажу товару": "product sale price",
   "Ціна в полі «за штуку» = ціна, яку видно в оригіналі, × множник. Комісію до неї додає сам FunPay.": "The “per piece” price = the price seen in the original × multiplier. FunPay adds its own fee on top of it.",
-  "Приклад: в оригіналі 100.00 {0} → у поле «за штуку» піде {1}": "Example: 100.00 {0} in the original → {1} goes into the “per piece” field"
+  "Приклад: в оригіналі 100.00 {0} → у поле «за штуку» піде {1}": "Example: 100.00 {0} in the original → {1} goes into the “per piece” field",
+  "<b>↕️ Порядок вибору лотів</b> — {0}": "<b>↕️ Listing order</b> — {0}",
+  "Найсильніші продавці — рейтинг × кількість відгуків, онлайн, автовидача.": "Strongest sellers — rating × number of reviews, online, auto-delivery.",
+  "Найдешевші — за зростанням ціни.": "Cheapest — by increasing price.",
+  "Найбільше відгуків — продавці з найбільшою кількістю відгуків.": "Most reviews — sellers with the most reviews first.",
+  "Від одного продавця — не більше {0} лотів (змінюється у вебпанелі).": "At most {0} listings per seller (changed in the web panel).",
+  "Від одного продавця — без обмеження (змінюється у вебпанелі).": "No limit per seller (changed in the web panel)."
 }

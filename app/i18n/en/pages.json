@@ -242,5 +242,13 @@
   "Коли лот замінено (старий видалено)": "When a lot is replaced (the old one deleted)",
   "Перезапусти сервер, щоб змінювати ці налаштування.": "Restart the server to change these settings.",
   "FunPay тимчасово не відповів. Повторюю спробу через {0} с...": "FunPay did not respond for the moment. Trying again in {0} s...",
-  "Ціна в полі «за штуку» = ціна, яку видно в оригіналі, × множник (300 × 1.1 = 330). Комісію до неї додає сам FunPay. Уже опубліковані лоти не змінюються.": "Price in the “per piece” field = the price seen in the original × multiplier (300 × 1.1 = 330). FunPay adds its own fee on top of it. Already published lots do not change."
+  "Ціна в полі «за штуку» = ціна, яку видно в оригіналі, × множник (300 × 1.1 = 330). Комісію до неї додає сам FunPay. Уже опубліковані лоти не змінюються.": "Price in the “per piece” field = the price seen in the original × multiplier (300 × 1.1 = 330). FunPay adds its own fee on top of it. Already published lots do not change.",
+  "Фото копій": "Photos of copies",
+  "Фото лота конкурента переносяться у твій акаунт. Якщо FunPay їх не приймає, лот за замовчуванням не публікується.": "The competitor's photos are moved to your account. If FunPay does not accept them, the lot is not published by default.",
+  "Якщо фото не переносяться — публікувати без фото": "If the photos cannot be moved, publish without photos",
+  "Скільки лотів одного продавця можна скопіювати в категорії. Діє для будь-якого порядку вибору. 0 — без обмеження.": "How many listings of one seller may be copied in a category. Applies to every order. 0 means no limit.",
+  "Лотів від одного продавця": "Listings per seller",
+  "Не більше лотів від продавця": "At most listings per seller",
+  "Пауза між фото, секунд": "Pause between photos, seconds",
+  "Між завантаженнями фото одного лота (випадково до ×1.5). 0 — без паузи. Довша пауза зменшує ризик, що FunPay заблокує завантаження файлів.": "Between the photo uploads of one listing (randomly up to ×1.5). 0 means no pause. A longer pause lowers the risk that FunPay blocks file uploads."
 }

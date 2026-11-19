@@ -32,6 +32,14 @@ def no_request_spacing_in_tests():
 
 
 @pytest.fixture(autouse=True)
+def no_photo_upload_pause(monkeypatch):
+    """Photo uploads in tests do not wait between files."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "PHOTO_UPLOAD_PAUSE_SECONDS", 0)
+
+
+@pytest.fixture(autouse=True)
 def clean_publish_pacing():
     # Offer saves recorded in one test must not pace the next one.
     publish_pacing.reset()

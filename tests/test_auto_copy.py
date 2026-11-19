@@ -360,7 +360,7 @@ def test_api_preview_marks_order_and_states(client, catalog, api_session_factory
         db.commit()
 
     ranked = [offer(1), offer(2), offer(3), offer(4, seller_id="999"), offer(5)]
-    monkeypatch.setattr(api, "candidate_overview", lambda db, client, cid, filters, sort:
+    monkeypatch.setattr(api, "candidate_overview", lambda db, client, cid, filters, sort, **kwargs:
                         CandidateOverview(total=9, matched=5, excluded={"rating": 4}, ranked=ranked))
     monkeypatch.setattr(api, "own_seller_id", lambda client: "999")
     monkeypatch.setattr(api, "funpay_client", lambda: __import__("contextlib").nullcontext(Client()))

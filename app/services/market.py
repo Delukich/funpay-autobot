@@ -22,7 +22,7 @@ from app.db.models.category import CATEGORY_KIND_LOTS
 from app.integrations.funpay.client import FunPayClient
 from app.integrations.funpay.market import CategoryPage, MarketOffer, parse_category_page
 from app.integrations.funpay.offers import OfferForm
-from app.services.app_settings import remember_funpay_currency
+from app.services.app_settings import max_offers_per_seller, remember_funpay_currency
 from app.services.drafts import TITLE_MAX_LENGTH
 from app.services.funpay_categories import get_subcategory_with_game
 
@@ -248,19 +248,25 @@ def offer_score(offer: MarketOffer) -> float:
     return rating * math.log1p(offer.reviews) + (0.5 if offer.online else 0) + (0.3 if offer.auto_delivery else 0)
 
 
-def strongest_offers(offers: list[MarketOffer], limit: int = TOP_OFFERS) -> list[MarketOffer]:
-    """Best offers by score, at most MAX_PER_SELLER from one seller."""
-
-    per_seller: Counter[str] = Counter()
+def limit_per_seller(offers: list[MarketOffer], per_seller: int = MAX_PER_SELLER,
+                     limit: int | None = None) -> list[MarketOffer]:
+    """Keep the order, but at most `per_seller` offers of one seller (0 = no cap)."""
+    counts: Counter[str] = Counter()
     result = []
-    for offer in sorted(offers, key=offer_score, reverse=True):
-        if per_seller[offer.seller] >= MAX_PER_SELLER:
+    for offer in offers:
+        if per_seller and counts[offer.seller] >= per_seller:
             continue
-        per_seller[offer.seller] += 1
+        counts[offer.seller] += 1
         result.append(offer)
-        if len(result) == limit:
+        if limit is not None and len(result) == limit:
             break
     return result
+
+
+def strongest_offers(offers: list[MarketOffer], limit: int = TOP_OFFERS,
+                     per_seller: int = MAX_PER_SELLER) -> list[MarketOffer]:
+    """Best offers by score, at most `per_seller` from one seller."""
+    return limit_per_seller(sorted(offers, key=offer_score, reverse=True), per_seller, limit)
 
 
 def title_keywords(offers: list[MarketOffer], exclude: set[str], limit: int = 12) -> list[tuple[str, int]]:
@@ -392,13 +398,17 @@ def cached_page_and_form(client: FunPayClient, category_id: int, node_id: int):
 COPY_SORTS = ("strongest", "cheapest", "reviews")
 
 
-def rank_candidates(regular: list[MarketOffer], sort: str = "strongest") -> list[MarketOffer]:
-    """Order for copying: strongest sellers (≤2 offers each), cheapest or most reviewed."""
+def rank_candidates(regular: list[MarketOffer], sort: str = "strongest",
+                    per_seller: int = MAX_PER_SELLER) -> list[MarketOffer]:
+    """Order for copying (strongest, cheapest or most reviewed), at most
+    `per_seller` offers of one seller in any order (0 = no cap)."""
     if sort == "cheapest":
-        return sorted(regular, key=lambda offer: (offer.price is None, offer.price or 0, -offer_score(offer)))
-    if sort == "reviews":
-        return sorted(regular, key=lambda offer: (-offer.reviews, -offer_score(offer)))
-    return strongest_offers(regular, limit=len(regular))
+        ordered = sorted(regular, key=lambda offer: (offer.price is None, offer.price or 0, -offer_score(offer)))
+    elif sort == "reviews":
+        ordered = sorted(regular, key=lambda offer: (-offer.reviews, -offer_score(offer)))
+    else:
+        ordered = sorted(regular, key=offer_score, reverse=True)
+    return limit_per_seller(ordered, per_seller)
 
 
 @dataclass
@@ -416,13 +426,14 @@ def candidate_overview(
     filters: OfferFilter | None = None,
     sort: str = "strongest",
     use_cache: bool = True,
+    per_seller: int = MAX_PER_SELLER,
 ) -> CandidateOverview:
     _, _, _, _, priced, offers, excluded, regular = _load_matched_offers(
         db, client, category_id, use_cache, filters
     )
     return CandidateOverview(
         total=len(priced), matched=len(offers), excluded=dict(excluded),
-        ranked=rank_candidates(regular, sort),
+        ranked=rank_candidates(regular, sort, per_seller),
     )
 
 
@@ -433,10 +444,13 @@ def copy_candidates(
     filters: OfferFilter | None = None,
     use_cache: bool = True,
     sort: str = "strongest",
+    per_seller: int | None = None,
 ) -> list[MarketOffer]:
     """All offers that pass the filter, in copying order (for auto-copying)."""
     *_, regular = _load_matched_offers(db, client, category_id, use_cache, filters)
-    return rank_candidates(regular, sort)
+    if per_seller is None:
+        per_seller = max_offers_per_seller(db)
+    return rank_candidates(regular, sort, per_seller)
 
 
 def analyze_category(
@@ -454,7 +468,7 @@ def analyze_category(
     remember_funpay_currency(
         db, next((offer.currency for offer in offers if offer.currency), None) or form.currency
     )
-    top = strongest_offers(regular)
+    top = strongest_offers(regular, per_seller=max_offers_per_seller(db))
 
     exclude = {word.casefold() for word in WORD_RE.findall(f"{item.game.name} {item.subcategory.name}")}
     param_ids = sorted({key for offer in top for key in offer.params})

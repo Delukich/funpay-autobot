@@ -1,7 +1,9 @@
 from dataclasses import dataclass
+import random
 import time
 from html.parser import HTMLParser
 import json
+import re
 from urllib.parse import urlsplit
 
 import httpx
@@ -57,6 +59,32 @@ def _wait_turn(request: httpx.Request) -> None:
 def _observe(response: httpx.Response) -> None:
     if is_funpay_host(response.request.url.host):
         THROTTLE.observe(response.status_code)
+
+
+def _response_reason(response: httpx.Response, limit: int = 200) -> str:
+    """FunPay's own explanation of a refused request (JSON message or page text)."""
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        for key in ("msg", "message", "error", "errors", "detail"):
+            value = data.get(key)
+            if value:
+                text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                return " ".join(text.split())[:limit]
+    text = re.sub(r"<[^>]+>", " ", response.text or "")
+    return " ".join(text.split())[:limit]
+
+
+def photo_upload_pause(base: float | None = None) -> float:
+    """Random wait before the next photo: from the setting to 1.5 times it."""
+    if base is None:
+        from app.core.config import settings
+
+        base = getattr(settings, "PHOTO_UPLOAD_PAUSE_SECONDS", 5.0)
+    base = max(0.0, float(base))
+    return random.uniform(base, base * 1.5) if base else 0.0
 
 
 UPLOAD_ATTEMPTS = 2
@@ -256,7 +284,8 @@ class FunPayClient:
         content_type, extension = self._offer_image_type(data)
         return data, content_type, extension
 
-    def copy_offer_images(self, image_urls: list[str], node_id: int) -> str | None:
+    def copy_offer_images(self, image_urls: list[str], node_id: int,
+                          pause_seconds: float | None = None) -> str | None:
         """Upload competitor images to our FunPay session and return form IDs."""
         if not image_urls:
             return None
@@ -265,6 +294,12 @@ class FunPayClient:
         image_ids = []
         total = len(image_urls)
         for index, url in enumerate(image_urls, start=1):
+            if index > 1:
+                # Photos are not sent in a burst: FunPay may block file uploads
+                # of an account that sends many images within seconds.
+                pause = photo_upload_pause(pause_seconds)
+                if pause > 0:
+                    time.sleep(pause)
             try:
                 data, content_type, extension = self._download_offer_image(url)
             except httpx.HTTPStatusError as exc:
@@ -292,6 +327,11 @@ class FunPayClient:
                 # a moment (the shared request queue slows down too) and retry.
                 time.sleep(UPLOAD_RETRY_SECONDS)
             if response.status_code >= 400:
+                reason = _response_reason(response)
+                if reason:
+                    raise FunPayPageError(
+                        f"FunPay відповів HTTP {response.status_code} на завантаження фото {index} з {total}: {reason}"
+                    )
                 raise FunPayPageError(
                     f"FunPay відповів HTTP {response.status_code} на завантаження фото {index} з {total}."
                 )
