@@ -182,3 +182,16 @@ def test_client_rejects_non_json_save_response():
         form = client.get_offer_form(44)
         with pytest.raises(FunPayPageError):
             client.save_offer(form, {}, node_id=44)
+
+
+def test_a_page_without_a_form_tells_why():
+    from app.integrations.funpay.offers import page_notice, parse_offer_form
+
+    html = ("<html><head><title>FunPay</title></head><body><header>Меню</header>"
+            "<div class='alert'>Ваш акаунт обмежено: створення лотів недоступне.</div></body></html>")
+    assert "обмежено" in page_notice(html)
+    with pytest.raises(FunPayPageError, match="FunPay пише: «Ваш акаунт обмежено"):
+        parse_offer_form(html)
+    # No explanation on the page: the plain message stays.
+    with pytest.raises(FunPayPageError, match="^На сторінці FunPay немає форми лота.$"):
+        parse_offer_form("<html><body>x</body></html>")

@@ -19,7 +19,7 @@ def run_monitor_once(golden_key: str) -> None:
     with SessionLocal() as db, FunPayClient(golden_key) as client:
         if not funpay_session.ensure(client, notify):
             # A login page reads as "no offers": every lot would look vanished.
-            logger.warning("Monitor skipped: the FunPay session is not logged in.")
+            logger.warning("Monitor skipped: could not confirm the FunPay session (no connection, or logged out).")
             return
         try:
             gone = check_offers(db, client, notify)

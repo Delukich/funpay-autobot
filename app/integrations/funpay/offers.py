@@ -255,6 +255,30 @@ class _OfferFormParser(HTMLParser):
             self._feedback = None
 
 
+# Words in FunPay's own notices about why a page has no form.
+_NOTICE_MARKERS = (
+    "заблок", "блокир", "огранич", "обмеж", "не можете", "не можна", "нельзя",
+    "забороне", "запрещ", "ban", "restrict", "blocked", "правил", "rules",
+    "підтверд", "подтверд", "верифік", "верифиц", "верификац",
+)
+
+
+def page_notice(html: str, limit: int = 240) -> str:
+    """The sentence of a FunPay page that explains a refusal (or the page title)."""
+    import re
+
+    text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", html or "")
+    title = re.search(r"(?is)<title[^>]*>(.*?)</title>", text)
+    text = re.sub(r"(?s)<[^>]+>", "\n", text)
+    lines = [" ".join(line.split()) for line in text.split("\n")]
+    for line in lines:
+        if 12 <= len(line) <= limit and any(word in line.casefold() for word in _NOTICE_MARKERS):
+            return line
+    if title:
+        return " ".join(title.group(1).split())[:limit]
+    return ""
+
+
 def parse_offer_form(html: str) -> OfferForm:
     parser = _OfferFormParser()
     parser.feed(html)
@@ -266,6 +290,9 @@ def parse_offer_form(html: str) -> OfferForm:
                 "FunPay заборонив доступ до форми лота. "
                 "Перевір, що правила продавця прийнято."
             )
+        notice = page_notice(html)
+        if notice:
+            raise FunPayPageError(f"На сторінці FunPay немає форми лота. FunPay пише: «{notice}»")
         raise FunPayPageError("На сторінці FunPay немає форми лота.")
 
     if "csrf_token" not in parser.hidden:
