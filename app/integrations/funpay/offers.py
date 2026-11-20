@@ -277,7 +277,10 @@ def page_notice(html: str, limit: int = 240) -> str:
     text = re.sub(r"(?s)<[^>]+>", "\n", text)
     lines = [" ".join(line.split()) for line in text.split("\n")]
     for line in lines:
-        if 12 <= len(line) <= limit and any(word in line.casefold() for word in _NOTICE_MARKERS):
+        folded = line.casefold()
+        if "cookie" in folded or "куки" in folded:  # the site's cookie banner, not a reason
+            continue
+        if 12 <= len(line) <= limit and any(word in folded for word in _NOTICE_MARKERS):
             return line
     if title:
         return " ".join(title.group(1).split())[:limit]

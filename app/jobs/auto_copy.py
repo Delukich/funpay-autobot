@@ -6,6 +6,7 @@ switched on in the UI, so it can be turned on and off without a restart.
 
 import asyncio
 import logging
+import re
 
 from app.core.config import settings
 from app.db.session import SessionLocal
@@ -15,7 +16,7 @@ from app.services.auto_copy import run_auto_copy_once
 
 logger = logging.getLogger(__name__)
 
-_last_outcome: str | None = None
+_last_kind: str | None = None
 
 
 def run_once(golden_key: str) -> str:
@@ -32,7 +33,7 @@ def _is_enabled() -> bool:
 
 
 async def auto_copy_loop() -> None:
-    global _last_outcome
+    global _last_kind
     if not settings.FUNPAY_GOLDEN_KEY:
         logger.warning("FUNPAY_GOLDEN_KEY is not set: auto-copy is not started.")
         return
@@ -46,9 +47,10 @@ async def auto_copy_loop() -> None:
             # Do not open a FunPay session while auto-copy is switched off.
             if not guard.busy and await asyncio.to_thread(_is_enabled):
                 outcome = await guard.run(run_once, settings.FUNPAY_GOLDEN_KEY)
-                if outcome is not None and outcome != _last_outcome:
+                kind = re.sub(r"\d+", "N", outcome) if outcome is not None else None
+                if kind is not None and kind != _last_kind:
                     logger.info("Auto-copy: %s", outcome)
-                    _last_outcome = outcome
+                    _last_kind = kind
             elif guard.busy:
                 guard._report()
         except asyncio.CancelledError:

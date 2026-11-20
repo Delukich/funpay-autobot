@@ -37,7 +37,7 @@ def run_monitor_once(golden_key: str) -> None:
         gone,
         orders.new,
         orders.new_paid,
-        " (first run, existing sales saved silently)" if orders.baseline else "",
+        " (first run, existing sales saved silently)" if orders.baseline and orders.new else "",
     )
 
 

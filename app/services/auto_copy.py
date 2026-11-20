@@ -340,7 +340,7 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
             return _pause_funpay(exc.message)
         entry.next_try_at = _now() + FUNPAY_RETRY
         db.commit()
-        return f"category {entry.category_id}: FunPay unavailable"
+        return f"category {entry.category_id}: FunPay unavailable ({exc.message[:120]})"
 
     if not pool:
         _finish(entry, AUTO_COPY_EXHAUSTED, "Немає нових лотів конкурентів, які підходять під фільтр.")
@@ -372,7 +372,7 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
                 return _pause_funpay(exc.message)
             entry.next_try_at = _now() + FUNPAY_RETRY
             db.commit()
-            return f"category {entry.category_id}: FunPay unavailable"
+            return f"category {entry.category_id}: FunPay unavailable ({exc.message[:120]})"
         except PhotoQuotaPause as exc:
             db.rollback()
             entry.next_try_at = _now() + PHOTO_QUOTA_RETRY
@@ -585,7 +585,7 @@ def run_auto_copy_once(db: Session, client: FunPayClient) -> str:
     if reason:
         return f"waiting: {reason}"
     if not funpay_session.ensure(client, notify):
-        return "paused: FunPay session is not logged in (update FUNPAY_GOLDEN_KEY)"
+        return "paused: FunPay session not confirmed (no connection, or logged out: check FUNPAY_GOLDEN_KEY)"
 
     recover_errors(db)
     recovered = recover_uncertain(db, client)

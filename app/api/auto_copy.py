@@ -20,6 +20,7 @@ from app.db.models.auto_copy import AUTO_COPY_ACTIVE, AUTO_COPY_DONE, AUTO_COPY_
 from app.db.models.category import CATEGORY_KIND_LOTS
 from app.db.session import get_db
 from app.services import publish_pacing
+from app.services.rate_limit import DEFAULT_DELAYS, call_with_rate_limit_retry
 from app.services.funpay_publisher import PublishError
 from app.services.app_settings import (
     MAX_PER_SELLER_LIMIT,
@@ -50,6 +51,10 @@ from app.services.auto_copy import (
 from app.services.funpay_publisher import funpay_errors
 from app.services.market import candidate_overview
 from app.services.funpay_categories import get_subcategory_with_game
+
+# Waits before retrying a 429 from FunPay (see app/services/rate_limit.py).
+RATE_LIMIT_RETRY_DELAYS = DEFAULT_DELAYS
+
 
 router = APIRouter(prefix="/api/auto-copy", tags=["auto-copy"])
 logger = logging.getLogger(__name__)
@@ -475,10 +480,13 @@ def preview_category(
     filters = entry_filter(entry, app_settings)
     sort = entry_sort(entry, app_settings)
     try:
-        with funpay_client() as client, funpay_errors():
-            overview = candidate_overview(db, client, entry.category_id, filters, sort,
-                                          per_seller=max_offers_per_seller(db))
-            own = own_seller_id(client)
+        with funpay_client() as client:
+            overview, own = call_with_rate_limit_retry(
+                lambda: (candidate_overview(db, client, entry.category_id, filters, sort,
+                                            per_seller=max_offers_per_seller(db)),
+                         own_seller_id(client)),
+                RATE_LIMIT_RETRY_DELAYS,
+            )
     except PublishError as exc:
         logger.warning(
             "Auto-copy preview failed for category %s (%s): %s",
