@@ -151,5 +151,9 @@
   "FunPay відповів HTTP {0} на завантаження фото {1} з {2}.": "FunPay answered HTTP {0} to the upload of photo {1} of {2}.",
   "немає зв'язку з FunPay ({0}).": "no connection to FunPay ({0}).",
   "FunPay відповів HTTP {0} на завантаження фото {1} з {2}: {3}": "FunPay answered HTTP {0} to the upload of photo {1} of {2}: {3}",
-  "На сторінці FunPay немає форми лота. FunPay пише: «{0}»": "There is no listing form on the FunPay page. FunPay says: “{0}”"
+  "На сторінці FunPay немає форми лота. FunPay пише: «{0}»": "There is no listing form on the FunPay page. FunPay says: “{0}”",
+  "старий лот видалю наступного разу (зараз іде публікація)": "I will delete the old lot next time (a publication is in progress now)",
+  "FunPay не видалив старий лот: {0}": "FunPay did not delete the old lot: {0}",
+  "🗑 Старий лот #{0} видалено, нову публікацію відкладено: {1}. Повторю.": "🗑 The old lot #{0} is deleted, the new publication is postponed: {1}. I will retry.",
+  "{0}: заміну ще не опубліковано — {1}": "{0}: the replacement is not published yet — {1}"
 }

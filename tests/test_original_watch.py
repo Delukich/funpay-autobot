@@ -51,12 +51,13 @@ def env(api_session_factory, catalog, monkeypatch):
     monkeypatch.setattr(ow, "_probe_pacer", ow._AdaptiveProbePacer())
     state = SimpleNamespace(deleted=[], notes=[], pool=[MarketOffer(offer_id=900, url="")],
                             delete_error=None, factory=api_session_factory, catalog=catalog,
-                            logged_in=True)
+                            logged_in=True, events=[])
 
     def fake_delete(client, node_id, offer_id):
         if state.delete_error:
             raise state.delete_error
         state.deleted.append(offer_id)
+        state.events.append(("delete", offer_id))
 
     monkeypatch.setattr(ow, "delete_offer", fake_delete)
     monkeypatch.setattr(ow.funpay_session, "ensure", lambda client, notify=None: state.logged_in)
@@ -76,15 +77,17 @@ def env(api_session_factory, catalog, monkeypatch):
         if offer_id in state.copy_errors:
             raise state.copy_errors[offer_id]
         state.published.append(offer_id)
+        state.events.append(("publish", offer_id))
         return {"offer_id": 7000 + offer_id, "status": "published", "reused": False}
 
     monkeypatch.setattr(ow, "_replacement_candidates", fake_candidates)
     monkeypatch.setattr(ow.competitor_copy, "copy_and_publish_source_offer", fake_copy)
     monkeypatch.setattr(ow, "_replacement_is_available", lambda *args: True)
 
-    def setup(mode="replace", auto_copy_enabled=True, in_queue=True, category_status="done"):
+    def setup(mode="replace", auto_copy_enabled=True, in_queue=True, category_status="done", delete_first=False):
         with api_session_factory() as db:
-            db.add(AppSettings(id=1, original_watch_mode=mode, auto_copy_enabled=auto_copy_enabled))
+            db.add(AppSettings(id=1, original_watch_mode=mode, auto_copy_enabled=auto_copy_enabled,
+                               replace_delete_first=delete_first))
             if in_queue:
                 db.add(AutoCopyCategory(category_id=catalog["active"], status=category_status))
             db.commit()
@@ -558,3 +561,102 @@ def test_notifications_can_be_switched_off_but_are_on_by_default(env, client):
     env.make_due(other)
     result = env.run(FakeClient({71: [GONE]}))
     assert result.replaced == 1 and env.notes == []  # still replaced, just silent
+
+
+def gone_copy(env):
+    with env.factory() as db:
+        pub = add_copy(db, 70, 1001, env.catalog["active"], original_gone_checks=1, original_state="suspect")
+    env.make_due(pub)
+    return pub
+
+
+def test_delete_first_deletes_the_old_lot_before_publishing(env):
+    env.setup(delete_first=True)
+    pub = gone_copy(env)
+    assert env.run(FakeClient({70: [GONE]})).replaced == 1
+    assert env.events == [("delete", 1001), ("publish", 900)]
+    stored = env.publication(pub)
+    assert stored.replaced_by_offer_id == 7900 and stored.replaced_at is not None
+    assert stored.offer_state == "deleted" and stored.replacement_pending is False
+
+
+def test_delete_first_works_when_a_full_category_hides_the_new_lot_form(env, monkeypatch):
+    """The form of a new lot is missing until a slot is freed: delete, then publish."""
+    from app.services.funpay_publisher import PermanentPublishError
+
+    def candidates(db, client, category_id):
+        if not env.deleted:
+            raise PermanentPublishError("На сторінці FunPay немає форми лота. FunPay пише: «Досягнуто ліміт лотів»")
+        return [MarketOffer(offer_id=900, url="")]
+
+    monkeypatch.setattr(ow, "_replacement_candidates", candidates)
+    env.setup(delete_first=True)
+    pub = gone_copy(env)
+    assert env.run(FakeClient({70: [GONE]})).replaced == 1
+    assert env.events == [("delete", 1001), ("publish", 900)]
+    assert env.publication(pub).replaced_at is not None
+
+
+def test_delete_first_deletes_nothing_when_candidates_cannot_be_read_for_another_reason(env, monkeypatch):
+    from app.services.funpay_publisher import TransientPublishError
+
+    def candidates(db, client, category_id):
+        raise TransientPublishError("FunPay відповів HTTP 429.")
+
+    monkeypatch.setattr(ow, "_replacement_candidates", candidates)
+    env.setup(delete_first=True)
+    pub = gone_copy(env)
+    result = env.run(FakeClient({70: [GONE]}))
+    assert env.events == [] and result.replaced == 0
+    assert env.publication(pub).offer_state == "active"
+
+
+def test_delete_first_deletes_nothing_when_there_is_nothing_to_copy(env):
+    env.setup(delete_first=True)
+    env.pool = []
+    pub = gone_copy(env)
+    env.run(FakeClient({70: [GONE]}))
+    assert env.events == [] and env.publication(pub).offer_state == "active"
+
+
+def test_delete_first_keeps_retrying_the_publication_after_the_deletion(env):
+    from app.core.errors import ServiceError
+
+    env.setup(delete_first=True)
+    env.copy_errors[900] = ServiceError("Антиспам-пауза: наступну публікацію можна зробити через 40 с.", 429)
+    pub = gone_copy(env)
+    result = env.run(FakeClient({70: [GONE]}))
+    stored = env.publication(pub)
+    assert result.replaced == 0 and env.events == [("delete", 1001)]
+    assert stored.offer_state == "deleted" and stored.replacement_pending is True and stored.replaced_at is None
+    assert "відкладено" in stored.replacement_note
+
+    # The old lot is gone from the watch list, but the replacement is still owed.
+    assert env.run(FakeClient()).checked == 0
+    del env.copy_errors[900]
+    env.make_due(pub)
+    assert env.run(FakeClient()).replaced == 1
+    stored = env.publication(pub)
+    assert env.events == [("delete", 1001), ("publish", 900)]
+    assert stored.replacement_pending is False and stored.replaced_at is not None
+    assert stored.replaced_by_offer_id == 7900 and stored.replacement_note is None
+
+
+def test_default_order_is_still_publish_first(env):
+    env.setup()
+    gone_copy(env)
+    env.run(FakeClient({70: [GONE]}))
+    assert env.events == [("publish", 900), ("delete", 1001)]
+
+
+def test_replace_order_setting_and_pending_list_in_the_api(client, api_session_factory, catalog):
+    status = client.get("/api/original-watch").json()
+    assert status["replace_delete_first"] is False and status["pending"] == []
+    assert client.put("/api/original-watch/replace-order", json={"delete_first": True}).json()["replace_delete_first"] is True
+
+    with api_session_factory() as db:
+        pub_id = add_copy(db, 70, 1001, catalog["active"], replacement_pending=True)
+        db.get(Publication, pub_id).offer_state = "deleted"
+        db.commit()
+    status = client.get("/api/original-watch").json()
+    assert len(status["pending"]) == 1 and status["counts"]["pending"] == 1

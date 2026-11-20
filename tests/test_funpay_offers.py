@@ -195,3 +195,11 @@ def test_a_page_without_a_form_tells_why():
     # No explanation on the page: the plain message stays.
     with pytest.raises(FunPayPageError, match="^На сторінці FunPay немає форми лота.$"):
         parse_offer_form("<html><body>x</body></html>")
+
+
+def test_a_limit_notice_is_reported_when_the_form_is_missing():
+    from app.integrations.funpay.offers import parse_offer_form
+
+    html = "<html><body><div>Ви досягли максимальної кількості активних лотів у цій категорії.</div></body></html>"
+    with pytest.raises(FunPayPageError, match="FunPay пише: «Ви досягли максимальної"):
+        parse_offer_form(html)

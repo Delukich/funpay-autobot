@@ -78,6 +78,9 @@ class Publication(Base):
     # deleted, so a retry never publishes a second replacement).
     replaced_by_offer_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Why the last replacement attempt did not finish (cleared once it does).
+    # The old offer is already deleted ("delete first" order) and its
+    # replacement is still to be published; retried until it succeeds.
+    replacement_pending: Mapped[bool] = mapped_column(default=False, server_default="false")
     replacement_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     replacement_note_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Own offer IDs present before an uncertain competitor-copy save attempt.

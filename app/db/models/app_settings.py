@@ -38,6 +38,9 @@ class AppSettings(Base):
     # What to do when the original of a copied lot disappears: off | notify | replace.
     original_watch_mode: Mapped[str] = mapped_column(String(10), default="off", server_default="off")
     # Telegram messages of the original watch; both are on unless switched off.
+    # Replacement order: False = publish the new lot, then delete the old one;
+    # True = delete the old one first (frees a slot when the category is full).
+    replace_delete_first: Mapped[bool] = mapped_column(default=False, server_default="false")
     notify_original_gone: Mapped[bool] = mapped_column(default=True, server_default="true")
     notify_replaced: Mapped[bool] = mapped_column(default=True, server_default="true")
     # When the competitor's photos cannot be moved to our account, publish the

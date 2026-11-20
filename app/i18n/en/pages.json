@@ -250,5 +250,7 @@
   "Лотів від одного продавця": "Listings per seller",
   "Не більше лотів від продавця": "At most listings per seller",
   "Пауза між фото, секунд": "Pause between photos, seconds",
-  "Між завантаженнями фото одного лота (випадково до ×1.5). 0 — без паузи. Довша пауза зменшує ризик, що FunPay заблокує завантаження файлів.": "Between the photo uploads of one listing (randomly up to ×1.5). 0 means no pause. A longer pause lowers the risk that FunPay blocks file uploads."
+  "Між завантаженнями фото одного лота (випадково до ×1.5). 0 — без паузи. Довша пауза зменшує ризик, що FunPay заблокує завантаження файлів.": "Between the photo uploads of one listing (randomly up to ×1.5). 0 means no pause. A longer pause lowers the risk that FunPay blocks file uploads.",
+  "Спершу видаляти старий лот, потім публікувати новий": "Delete the old lot first, then publish the new one",
+  "Звільняє місце, якщо в категорії досягнуто ліміт лотів. Якщо новий лот створити не вдасться, старий уже буде видалено; публікацію бот повторюватиме.": "Frees a place when the category has reached its limit of lots. If the new lot cannot be created, the old one is already deleted; the bot keeps retrying the publication."
 }

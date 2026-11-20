@@ -182,5 +182,7 @@
   "📷 {0} фото з оригіналу буде перенесено до нового лота.": "📷 {0} photos from the original will be transferred to the new listing.",
   "Увімкнути автоматичну заміну? Коли оригінал зникне, бот опублікує нову копію з тієї ж категорії і після цього ВИДАЛИТЬ твій старий лот на FunPay. Видалення не можна скасувати.": "Turn on automatic replacement? When an original disappears, the bot will publish a new copy from the same category and then DELETE your old listing on FunPay. Deletion cannot be undone.",
   "Чому не замінено: {0}": "Why it was not replaced: {0}",
-  "Приклад: в оригіналі 100.00 {0} → у поле «за штуку» піде {1}.": "Example: 100.00 {0} in the original → {1} goes into the “per piece” field."
+  "Приклад: в оригіналі 100.00 {0} → у поле «за штуку» піде {1}.": "Example: 100.00 {0} in the original → {1} goes into the “per piece” field.",
+  "Старий лот видалено, чекають нового:": "Old lot deleted, waiting for the new one:",
+  "Спершу видаляти старий лот? Він буде видалений ДО публікації нового. Якщо новий лот створити не вдасться, лота не буде, доки бот не повторить публікацію.": "Delete the old lot first? It is deleted BEFORE the new one is published. If the new lot cannot be created, there will be no lot until the bot retries the publication."
 }

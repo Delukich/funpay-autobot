@@ -199,6 +199,33 @@ def wants_notification(db: Session, kind: str) -> bool:
     return True if app is None else bool(getattr(app, f"notify_{kind}", True))
 
 
+def delete_first_enabled(db: Session) -> bool:
+    """True: the old lot is deleted before the replacement is published."""
+    app = db.get(AppSettings, 1)
+    return bool(app and getattr(app, "replace_delete_first", False))
+
+
+# The message of FunPay's page when the form of a NEW lot is not offered
+# (typically: the category is at its limit of lots).
+NO_FORM_MARKER = "На сторінці FunPay немає форми лота"
+
+
+def pending_items(db: Session, limit: int = MAX_REPLACEMENTS_PER_PASS):
+    """Copies whose old lot is deleted but whose replacement is not published yet."""
+    now = _now()
+    return db.execute(
+        select(Publication, ListingDraft)
+        .join(ListingDraft, ListingDraft.id == Publication.draft_id)
+        .where(
+            Publication.replacement_pending.is_(True),
+            Publication.replaced_at.is_(None),
+            or_(Publication.original_next_check_at.is_(None), Publication.original_next_check_at <= now),
+        )
+        .order_by(Publication.id)
+        .limit(limit)
+    ).all()
+
+
 def get_mode(db: Session) -> str:
     app = db.get(AppSettings, 1)
     mode = app.original_watch_mode if app else "off"
@@ -334,6 +361,75 @@ def _publish_replacement(
     return "найближчі лоти конкурентів не підійшли для копіювання, спробую пізніше"
 
 
+def _announce_replaced(db: Session, publication: Publication, draft: ListingDraft,
+                       notify: Notify | None) -> None:
+    logger.info("Replaced copy %s by %s: original %s is gone.",
+                publication.funpay_offer_id, publication.replaced_by_offer_id, draft.source_offer_id)
+    if notify and wants_notification(db, "replaced"):
+        notify(
+            f"🔄 Замінено: оригінал конкурента #{draft.source_offer_id} зник, тож твій лот "
+            f"#{publication.funpay_offer_id} видалено, а замість нього опубліковано #{publication.replaced_by_offer_id}."
+        )
+
+
+def _publish_after_deletion(db: Session, client: FunPayClient, publication: Publication,
+                            draft: ListingDraft, notify: Notify | None) -> str | None:
+    """Second half of the "delete first" order: publish the replacement."""
+    reason = _publish_replacement(db, client, publication, draft)
+    if reason:
+        return reason
+    publication.replaced_at = _now()
+    publication.replacement_pending = False
+    publication.replacement_note = None
+    publication.replacement_note_at = None
+    db.commit()
+    _announce_replaced(db, publication, draft, notify)
+    return None
+
+
+def _replace_delete_first(db: Session, client: FunPayClient, publication: Publication,
+                          draft: ListingDraft, notify: Notify | None) -> str | None:
+    """Delete the old lot (this frees a slot in a full category), then publish.
+
+    Safeguards: nothing is deleted when FunPay is unreachable or rate limiting,
+    or when the category has no candidate offers. If the category's form of a
+    new lot is not offered (the usual sign of a full category) the candidates
+    cannot be read yet: the deletion goes ahead, because it is what frees the
+    place. A failed publication is retried on the next passes
+    (`replacement_pending`).
+    """
+    try:
+        pool = _replacement_candidates(db, client, draft.funpay_subcategory_id)
+    except MarketError:
+        pool = []
+    except PublishError as exc:
+        if NO_FORM_MARKER not in exc.message:
+            return f"не вдалося знайти заміну: {exc.message}"
+        pool = None  # unknown: the form of a new lot is hidden until a slot is free
+    if pool is not None and not pool:
+        return "у категорії немає нових лотів конкурентів для заміни"
+
+    with publish_pacing.try_exclusive_publish() as acquired:
+        if not acquired:
+            return "старий лот видалю наступного разу (зараз іде публікація)"
+        try:
+            delete_offer(client, publication.funpay_node_id, publication.funpay_offer_id)
+        except PublishError as exc:
+            return f"FunPay не видалив старий лот: {exc.message}"
+
+    now = _now()
+    publication.offer_state = "deleted"
+    publication.offer_checked_at = now
+    publication.replacement_pending = True
+    db.commit()
+
+    reason = _publish_after_deletion(db, client, publication, draft, notify)
+    if reason and notify and wants_notification(db, "replaced"):
+        notify(f"🗑 Старий лот #{publication.funpay_offer_id} видалено, нову публікацію відкладено: "
+               f"{reason}. Повторю.")
+    return reason
+
+
 def _try_replace(
     db: Session,
     client: FunPayClient,
@@ -341,13 +437,18 @@ def _try_replace(
     draft: ListingDraft,
     notify: Notify | None,
 ) -> str | None:
-    """Publish a new copy from the same category, then delete the old one.
+    """Replace a copy whose original vanished.
 
-    The new offer comes first, so a failed copy never leaves the category with
-    one lot less. Returns why it did not finish, or None when done.
+    Default order: publish the new copy, then delete the old one, so a failed
+    copy never leaves the category with one lot less. With "delete first" on,
+    the old lot goes first (see _replace_delete_first). Returns why it did not
+    finish, or None when done.
     """
     if not funpay_session.ensure(client, notify):
         return "сесія FunPay недійсна — онови FUNPAY_GOLDEN_KEY"
+
+    if publication.replaced_by_offer_id is None and delete_first_enabled(db):
+        return _replace_delete_first(db, client, publication, draft, notify)
 
     if publication.replaced_by_offer_id is None:
         reason = _publish_replacement(db, client, publication, draft)
@@ -377,13 +478,7 @@ def _try_replace(
     publication.replacement_note = None
     publication.replacement_note_at = None
     db.commit()
-    logger.info("Replaced copy %s by %s: original %s is gone.",
-                publication.funpay_offer_id, publication.replaced_by_offer_id, draft.source_offer_id)
-    if notify and wants_notification(db, "replaced"):
-        notify(
-            f"🔄 Замінено: оригінал конкурента #{draft.source_offer_id} зник, тож твій лот "
-            f"#{publication.funpay_offer_id} видалено, а замість нього опубліковано #{publication.replaced_by_offer_id}."
-        )
+    _announce_replaced(db, publication, draft, notify)
     return None
 
 
@@ -524,6 +619,7 @@ def _run_pass(
         result.unknown = len(outcomes)
         return result
 
+    attempts = 0
     for publication, draft, state in outcomes:
         now = _now()
         publication.original_checked_at = now
@@ -553,7 +649,8 @@ def _run_pass(
                         + ("буде замінено." if mode == "replace" else "потребує уваги.")
                     )
                 if mode == "replace" and not result.rate_limited \
-                        and result.replaced < MAX_REPLACEMENTS_PER_PASS:
+                        and attempts < MAX_REPLACEMENTS_PER_PASS:
+                    attempts += 1
                     reason = _try_replace(db, client, publication, draft, notify)
                     if reason is None:
                         result.replaced += 1
@@ -571,6 +668,22 @@ def _run_pass(
                     # do not start a publish while FunPay is rate limiting.
                     publication.original_next_check_at = now + UNKNOWN_RETRY
         db.commit()
+
+    if mode == "replace" and not result.rate_limited:
+        for publication, draft in pending_items(db, MAX_REPLACEMENTS_PER_PASS - attempts):
+            reason = None
+            if not funpay_session.ensure(client, notify):
+                reason = "сесія FunPay недійсна — онови FUNPAY_GOLDEN_KEY"
+            else:
+                reason = _publish_after_deletion(db, client, publication, draft, notify)
+            if reason is None:
+                result.replaced += 1
+            else:
+                publication.replacement_note = reason[:1000]
+                publication.replacement_note_at = _now()
+                publication.original_next_check_at = _now() + UNKNOWN_RETRY
+                result.notes.append(f"{_label(publication, draft)}: заміну ще не опубліковано — {reason}")
+            db.commit()
     return result
 
 
@@ -586,4 +699,6 @@ def counts(db: Session) -> dict[str, int]:
         "gone": states.count(GONE),
         "unchecked": states.count(None),
         "replaced": replaced,
+        "pending": len(db.scalars(select(Publication.id).where(
+            Publication.replacement_pending.is_(True), Publication.replaced_at.is_(None))).all()),
     }

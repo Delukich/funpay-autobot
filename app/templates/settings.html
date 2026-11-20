@@ -60,6 +60,13 @@
     </select>
     <p id="ow-hint" class="field-hint"></p>
   </div>
+  <div id="ow-order" class="field">
+    <label class="check">
+      <input id="ow-delete-first" type="checkbox" />
+      {{ _("Спершу видаляти старий лот, потім публікувати новий") }}
+    </label>
+    <p class="field-hint">{{ _("Звільняє місце, якщо в категорії досягнуто ліміт лотів. Якщо новий лот створити не вдасться, старий уже буде видалено; публікацію бот повторюватиме.") }}</p>
+  </div>
   <fieldset id="ow-notify" class="field">
     <legend>{{ _("Сповіщення в Telegram") }}</legend>
     <label class="check"><input id="ow-notify-gone" type="checkbox" checked />
@@ -342,7 +349,11 @@
       `${data.counts.gone}` + (data.counts.suspect ? " " + t("(+{0} перевіряється)", data.counts.suspect) : "");
     document.getElementById("ow-replaced").textContent = data.counts.replaced;
     document.getElementById("ow-lists").replaceChildren(
-      ...[owList("Копії, чий оригінал зник:", data.gone), owList("Останні заміни:", data.replaced)].filter(Boolean));
+      ...[owList("Копії, чий оригінал зник:", data.gone),
+          owList("Старий лот видалено, чекають нового:", data.pending || []),
+          owList("Останні заміни:", data.replaced)].filter(Boolean));
+    document.getElementById("ow-delete-first").checked = Boolean(data.replace_delete_first);
+    document.getElementById("ow-order").hidden = data.mode !== "replace";
     // Notifications are on unless explicitly switched off. A server started
     // before this setting existed does not report it: show the default and
     // do not offer a switch it cannot save.
@@ -363,6 +374,25 @@
       setMessage(owMessage, error.message, "error");
     }
   }
+
+  document.getElementById("ow-delete-first").addEventListener("change", async (event) => {
+    const box = event.target;
+    if (box.checked && !confirm(
+      "Спершу видаляти старий лот? Він буде видалений ДО публікації нового. Якщо новий лот створити не вдасться, лота не буде, доки бот не повторить публікацію.")) {
+      box.checked = false;
+      return;
+    }
+    try {
+      owState = await requestJson("/api/original-watch/replace-order", {
+        method: "PUT", body: { delete_first: box.checked },
+      });
+      renderOriginalWatch();
+      setMessage(owMessage, "Збережено.", "success");
+    } catch (error) {
+      box.checked = !box.checked;
+      setMessage(owMessage, error.message, "error");
+    }
+  });
 
   for (const box of document.querySelectorAll("#ow-notify input")) {
     box.addEventListener("change", async () => {

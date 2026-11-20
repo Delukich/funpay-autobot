@@ -44,13 +44,21 @@ class WatchStatus(BaseModel):
     interval_minutes: int
     notify_original_gone: bool = True
     notify_replaced: bool = True
+    # True: the old lot is deleted before the replacement is published.
+    replace_delete_first: bool = False
     counts: dict[str, int]
     gone: list[WatchedItem]
+    # Old lot already deleted, replacement still to be published.
+    pending: list[WatchedItem] = []
     replaced: list[WatchedItem]
 
 
 class ModeUpdate(BaseModel):
     mode: Mode
+
+
+class ReplaceOrderUpdate(BaseModel):
+    delete_first: bool
 
 
 class NotificationsUpdate(BaseModel):
@@ -106,6 +114,13 @@ def build_status(db: Session) -> WatchStatus:
         interval_minutes=max(5, settings.ORIGINAL_CHECK_INTERVAL_MINUTES),
         notify_original_gone=app_settings.notify_original_gone,
         notify_replaced=app_settings.notify_replaced,
+        replace_delete_first=bool(app_settings.replace_delete_first),
+        pending=[_item(p, d) for p, d in db.execute(
+            select(Publication, ListingDraft)
+            .join(ListingDraft, ListingDraft.id == Publication.draft_id)
+            .where(Publication.replacement_pending.is_(True), Publication.replaced_at.is_(None))
+            .order_by(Publication.id.desc())
+        ).all()],
         counts=original_watch.counts(db),
         gone=gone,
         replaced=[_item(p, d) for p, d in replaced_rows],
@@ -121,6 +136,15 @@ def get_status(db: Session = Depends(get_db)):
 def set_mode(data: ModeUpdate, db: Session = Depends(get_db)):
     app_settings = get_or_create_settings(db)
     app_settings.original_watch_mode = data.mode
+    db.commit()
+    return build_status(db)
+
+
+@router.put("/replace-order", response_model=WatchStatus)
+def set_replace_order(data: ReplaceOrderUpdate, db: Session = Depends(get_db)):
+    """Replacement order: publish first (safe) or delete first (frees a slot)."""
+    app_settings = get_or_create_settings(db)
+    app_settings.replace_delete_first = data.delete_first
     db.commit()
     return build_status(db)
 
