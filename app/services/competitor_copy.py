@@ -51,6 +51,45 @@ def _key(value: str) -> str:
     return " ".join(value.rstrip(":").split())
 
 
+# A required field that FunPay does not mark as required in the form is learned
+# from its refusal ("<label>: Заповніть це поле"). Next offers of that category
+# that lack the value are skipped at once, before any AI call or save attempt.
+REQUIRED_FIELD_SKIP = "Обов'язкове поле"
+_learned_required: dict[int, dict[str, str]] = {}
+_EMPTY_FIELD_RE = re.compile(
+    r"([^:.;]{2,60}):\s*(?:Заповніть це поле|Заполните это поле|Fill out this field|This field is required)",
+    re.IGNORECASE,
+)
+
+
+def learn_required_fields(category_id: int, message: str) -> list[str]:
+    """Remember the field labels FunPay says are empty; returns the learned labels."""
+    labels = [" ".join(found.split()) for found in _EMPTY_FIELD_RE.findall(message or "")]
+    for label in labels:
+        _learned_required.setdefault(category_id, {})[_key(label)] = label
+    return labels
+
+
+def reset_learned_fields() -> None:
+    _learned_required.clear()
+
+
+def _check_learned_required(category_id: int, form, extra_fields: dict) -> None:
+    learned = _learned_required.get(category_id)
+    if not learned:
+        return
+    names = {_key(field.label): field.name for field in getattr(form, "fields", []) if field.label}
+    for key, label in learned.items():
+        name = names.get(key)
+        # The quantity has its own rule (one item when the original shows none).
+        if name and name != "amount" and not str(extra_fields.get(name, "")).strip():
+            raise ServiceError(
+                f"{REQUIRED_FIELD_SKIP} «{label}» не заповнене в оригіналі: "
+                "FunPay відхиляє лоти без нього. Лот пропущено.",
+                422,
+            )
+
+
 class OperationTimeout(ServiceError):
     """One copy took too long: stop at this step and retry later."""
 
@@ -462,6 +501,7 @@ def _copy_and_publish_source_offer_locked(
     # Everything that can reject this offer is checked BEFORE the AI call, so
     # unsuitable offers cost neither AI quota nor extra FunPay requests.
     extra_fields = _map_source_params(source, page, form)
+    _check_learned_required(category_id, form, extra_fields)
     # Packages/services (boosts, fixed diamond packs) have no quantity field.
     # Account categories show no stock in the list: take it from the offer page.
     raw_amount = source.market.amount or _detail_amount(source.detail.params)

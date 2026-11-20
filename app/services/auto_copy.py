@@ -34,7 +34,13 @@ from app.db.models.auto_copy import (
 from app.integrations.funpay.client import FunPayClient
 from app.services import funpay_session, publish_pacing
 from app.services.notifications import notify
-from app.services.competitor_copy import AIGenerationError, PhotoQuotaPause, copy_and_publish_source_offer
+from app.services.competitor_copy import (
+    REQUIRED_FIELD_SKIP,
+    AIGenerationError,
+    PhotoQuotaPause,
+    copy_and_publish_source_offer,
+    learn_required_fields,
+)
 from app.services.funpay_publisher import (
     UNCERTAIN_PUBLISH_MARKER,
     PublishError,
@@ -99,6 +105,12 @@ def _aware(value: datetime | None) -> datetime | None:
 def is_limit_message(text: str | None) -> bool:
     text = (text or "").casefold()
     return any(word in text for word in LIMIT_KEYWORDS)
+
+
+def _is_form_limit(message: str | None) -> bool:
+    """FunPay shows a notice about the limit of lots instead of the new-lot form."""
+    text = message or ""
+    return "немає форми лота" in text and is_limit_message(text.split("FunPay пише")[-1])
 
 
 def _is_rate_limited(message: str | None) -> bool:
@@ -334,6 +346,10 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
         db.commit()
         return None
     except PublishError as exc:
+        if _is_form_limit(exc.message):
+            _finish(entry, AUTO_COPY_LIMIT, f"FunPay: {exc.message}"[:2000])
+            db.commit()
+            return None
         entry.last_error = exc.message
         if _is_rate_limited(exc.message):
             db.commit()
@@ -396,7 +412,7 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
                 entry.next_try_at = _now() + UNCERTAIN_RECHECK
                 db.commit()
                 return f"category {entry.category_id}: uncertain result, paused"
-            if saved and is_limit_message(message):
+            if (saved and is_limit_message(message)) or _is_form_limit(message):
                 _finish(entry, AUTO_COPY_LIMIT, f"FunPay: {message}"[:2000])
                 db.commit()
                 return f"category {entry.category_id}: FunPay limit"
@@ -410,7 +426,8 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
                     offer.offer_id,
                     message,
                 )
-                stop = _skip(entry, offer.offer_id, f"FunPay відхилив поле: {message}")
+                learned = learn_required_fields(entry.category_id, message)
+                stop = _skip(entry, offer.offer_id, f"FunPay відхилив поле: {message}", streak=not learned)
                 db.commit()
                 if stop:
                     return None
@@ -444,7 +461,9 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
                 db.commit()
                 return f"category {entry.category_id}: FunPay error, retry later"
             # Problem of this particular offer (params, texts, form) - try another.
-            stop = _skip(entry, offer.offer_id, message)
+            # A missing required value is a fault of this offer, never of the category.
+            stop = _skip(entry, offer.offer_id, message,
+                         streak=not message.startswith(REQUIRED_FIELD_SKIP))
             db.commit()
             if stop:
                 return None

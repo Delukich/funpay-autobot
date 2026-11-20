@@ -162,5 +162,7 @@
   "Копіювання зайняло понад {0} с (крок «{1}»). Повторю пізніше.": "The copy took longer than {0} s (step “{1}”). I will retry later.",
   "текст": "text",
   "фото": "photos",
-  "збереження": "saving"
+  "збереження": "saving",
+  "{0} «{1}» не заповнене в оригіналі: FunPay відхиляє лоти без нього. Лот пропущено.": "{0} “{1}” is empty in the original: FunPay rejects lots without it. The lot was skipped.",
+  "Обов'язкове поле": "The required field"
 }
