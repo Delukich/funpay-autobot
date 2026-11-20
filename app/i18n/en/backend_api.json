@@ -102,5 +102,6 @@
   "найсильніші продавці": "strongest sellers",
   "найдешевші": "cheapest",
   "найбільше відгуків": "most reviews",
-  "Ціна {0} — ціна з ринку, її вписано в поле «за штуку»; комісію FunPay додасть сам.": "Price {0} is the market price, entered in the “per piece” field; FunPay adds its fee on top."
+  "Ціна {0} — ціна з ринку, її вписано в поле «за штуку»; комісію FunPay додасть сам.": "Price {0} is the market price, entered in the “per piece” field; FunPay adds its fee on top.",
+  "FunPay замість форми показав сторінку згоди на cookie. Перевір сесію у браузері; спробу буде відкладено.": "FunPay returned a cookie-consent page instead of the form. Check the session in your browser; this attempt will be retried later."
 }

@@ -5,6 +5,7 @@ import pytest
 
 from app.integrations.funpay.offers import (
     FunPayPageError,
+    FunPayTransientPageError,
     OfferForm,
     OfferFormField,
     OfferSaveResult,
@@ -17,6 +18,7 @@ from app.services.funpay_publisher import (
     TransientPublishError,
     UncertainPublishError,
     build_offer_values,
+    funpay_errors,
     offer_form_matches_request,
     publish_offer,
 )
@@ -163,6 +165,12 @@ def test_unknown_extra_field_is_rejected():
 def test_errors_are_classified(error, expected):
     with pytest.raises(expected):
         publish_offer(FakeClient(error=error), REQUEST)
+
+
+def test_funpay_cookie_consent_interstitial_is_transient():
+    with pytest.raises(TransientPublishError):
+        with funpay_errors():
+            raise FunPayTransientPageError("Cookie consent page")
 
 
 def test_offer_linked_to_another_draft_is_not_reused():

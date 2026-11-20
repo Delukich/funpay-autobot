@@ -24,6 +24,10 @@ class FunPayPageError(Exception):
     """The page does not contain the expected FunPay markup."""
 
 
+class FunPayTransientPageError(FunPayPageError):
+    """FunPay temporarily returned an interstitial instead of the requested page."""
+
+
 # Fields FunPay shows on every offer form; the rest is category-specific.
 STANDARD_FIELD_NAMES = {
     "fields[summary][ru]",
@@ -286,6 +290,17 @@ def parse_offer_form(html: str) -> OfferForm:
     parser.close()
 
     if parser.action is None:
+        normalized_html = (html or "").casefold()
+        if any(marker in normalized_html for marker in (
+            "тип файлов cookie необходим",
+            "тип файлів cookie необхід",
+            "cookies are required for the site to work",
+            "necessary cookies are required",
+        )):
+            raise FunPayTransientPageError(
+                "FunPay замість форми показав сторінку згоди на cookie. "
+                "Перевір сесію у браузері; спробу буде відкладено."
+            )
         if "Доступ заборонено" in html or "Доступ запрещен" in html:
             raise FunPayPageError(
                 "FunPay заборонив доступ до форми лота. "

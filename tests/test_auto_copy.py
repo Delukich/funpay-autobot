@@ -291,6 +291,23 @@ def test_funpay_429_pauses_everything(env):
     assert len(env.calls) == calls  # nothing touched FunPay during the pause
 
 
+def test_missing_category_required_field_skips_candidate_without_fabricating_value(env):
+    category_id = env.catalog["active"]
+    env.candidates[category_id] = [offer(1), offer(2)]
+    env.behaviour[1] = (
+        ServiceError("Заповніть усі поля. Количество матчей: Заповніть це поле.", 422),
+        True,
+    )
+
+    result = env.tick()
+
+    assert result == f"category {category_id}: offer rejected by FunPay"
+    assert env.calls == [(category_id, 1)]
+    assert 1 in (env.entry(category_id).skipped_offer_ids or [])
+    assert env.tick() == "published #5002"
+    assert env.calls == [(category_id, 1), (category_id, 2)]
+
+
 def test_last_run_is_kept_after_failed_attempt(env):
     env.behaviour[1] = (AIGenerationError("AI down", 502), False)
     env.tick()
@@ -370,6 +387,7 @@ def test_api_preview_marks_order_and_states(client, catalog, api_session_factory
     assert [(i["offer_id"], i["state"], i["queue_number"]) for i in data["items"]] == [
         (1, "queued", 1), (2, "copied", None), (3, "skipped", None), (4, "own", None), (5, "queued", 2),
     ]
+
 
 
 def test_rank_candidates_orders():

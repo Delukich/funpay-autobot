@@ -361,6 +361,12 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
         except TransientPublishError as exc:
             db.rollback()
             entry.last_error = exc.message
+            logger.warning(
+                "Auto-copy category %s deferred after FunPay error on offer %s: %s",
+                entry.category_id,
+                offer.offer_id,
+                exc.message,
+            )
             if _is_rate_limited(exc.message):
                 db.commit()
                 return _pause_funpay(exc.message)
@@ -397,6 +403,13 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
             if saved and is_field_error(message):
                 # FunPay rejected a field (text too long, wrong value...): this
                 # offer's problem, not the category's limit.
+                logger.warning(
+                    "Auto-copy category %s: FunPay rejected source offer %s; "
+                    "skipping it without inventing a value: %s",
+                    entry.category_id,
+                    offer.offer_id,
+                    message,
+                )
                 stop = _skip(entry, offer.offer_id, f"FunPay відхилив поле: {message}")
                 db.commit()
                 if stop:

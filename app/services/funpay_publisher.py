@@ -23,7 +23,12 @@ import httpx
 from app.core.errors import ServiceError
 from app.integrations.funpay.client import FunPayClient
 from app.integrations.funpay.offer_detail import parse_offer_detail
-from app.integrations.funpay.offers import FunPayPageError, OfferForm, OwnOffer
+from app.integrations.funpay.offers import (
+    FunPayPageError,
+    FunPayTransientPageError,
+    OfferForm,
+    OwnOffer,
+)
 from app.services import publish_pacing
 
 
@@ -426,6 +431,8 @@ def funpay_errors() -> Iterator[None]:
 
     try:
         yield
+    except FunPayTransientPageError as exc:
+        raise TransientPublishError(str(exc)) from exc
     except FunPayPageError as exc:
         raise PermanentPublishError(str(exc)) from exc
     except httpx.HTTPStatusError as exc:

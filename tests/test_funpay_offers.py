@@ -185,7 +185,11 @@ def test_client_rejects_non_json_save_response():
 
 
 def test_a_page_without_a_form_tells_why():
-    from app.integrations.funpay.offers import page_notice, parse_offer_form
+    from app.integrations.funpay.offers import (
+        FunPayTransientPageError,
+        page_notice,
+        parse_offer_form,
+    )
 
     html = ("<html><head><title>FunPay</title></head><body><header>Меню</header>"
             "<div class='alert'>Ваш акаунт обмежено: створення лотів недоступне.</div></body></html>")
@@ -195,6 +199,10 @@ def test_a_page_without_a_form_tells_why():
     # No explanation on the page: the plain message stays.
     with pytest.raises(FunPayPageError, match="^На сторінці FunPay немає форми лота.$"):
         parse_offer_form("<html><body>x</body></html>")
+
+    consent = "<html><body>Цей тип файлів cookie необхідний для правильної роботи Сайту.</body></html>"
+    with pytest.raises(FunPayTransientPageError, match="сторінку згоди на cookie"):
+        parse_offer_form(consent)
 
 
 def test_a_limit_notice_is_reported_when_the_form_is_missing():

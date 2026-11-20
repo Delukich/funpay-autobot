@@ -1,5 +1,6 @@
 """Settings and status of the background auto-copy campaign."""
 
+import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
@@ -19,6 +20,7 @@ from app.db.models.auto_copy import AUTO_COPY_ACTIVE, AUTO_COPY_DONE, AUTO_COPY_
 from app.db.models.category import CATEGORY_KIND_LOTS
 from app.db.session import get_db
 from app.services import publish_pacing
+from app.services.funpay_publisher import PublishError
 from app.services.app_settings import (
     MAX_PER_SELLER_LIMIT,
     MAX_PHOTOS_LIMIT,
@@ -50,6 +52,7 @@ from app.services.market import candidate_overview
 from app.services.funpay_categories import get_subcategory_with_game
 
 router = APIRouter(prefix="/api/auto-copy", tags=["auto-copy"])
+logger = logging.getLogger(__name__)
 
 
 SortBy = Literal["strongest", "cheapest", "reviews"]
@@ -471,10 +474,19 @@ def preview_category(
     app_settings = get_or_create_settings(db)
     filters = entry_filter(entry, app_settings)
     sort = entry_sort(entry, app_settings)
-    with funpay_client() as client, funpay_errors():
-        overview = candidate_overview(db, client, entry.category_id, filters, sort,
-                                      per_seller=max_offers_per_seller(db))
-        own = own_seller_id(client)
+    try:
+        with funpay_client() as client, funpay_errors():
+            overview = candidate_overview(db, client, entry.category_id, filters, sort,
+                                          per_seller=max_offers_per_seller(db))
+            own = own_seller_id(client)
+    except PublishError as exc:
+        logger.warning(
+            "Auto-copy preview failed for category %s (%s): %s",
+            entry.category_id,
+            type(exc).__name__,
+            exc.message,
+        )
+        raise
     copied = already_copied(db, entry.category_id)
     skipped = set(entry.skipped_offer_ids or [])
 
