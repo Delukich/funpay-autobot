@@ -61,6 +61,14 @@ def _observe(response: httpx.Response) -> None:
         THROTTLE.observe(response.status_code)
 
 
+class PhotoQuotaExceeded(FunPayPageError):
+    """FunPay refuses more file uploads for now ("maximum number of uploads exceeded")."""
+
+
+QUOTA_MARKERS = ("максимальное количество загрузок", "максимальна кількість завантажень",
+                 "maximum number of uploads", "maximum number of files")
+
+
 def _response_reason(response: httpx.Response, limit: int = 200) -> str:
     """FunPay's own explanation of a refused request (JSON message or page text)."""
     try:
@@ -82,7 +90,7 @@ def photo_upload_pause(base: float | None = None) -> float:
     if base is None:
         from app.core.config import settings
 
-        base = getattr(settings, "PHOTO_UPLOAD_PAUSE_SECONDS", 5.0)
+        base = getattr(settings, "PHOTO_UPLOAD_PAUSE_SECONDS", 3.0)
     base = max(0.0, float(base))
     return random.uniform(base, base * 1.5) if base else 0.0
 
@@ -328,6 +336,10 @@ class FunPayClient:
                 time.sleep(UPLOAD_RETRY_SECONDS)
             if response.status_code >= 400:
                 reason = _response_reason(response)
+                if any(marker in reason.casefold() for marker in QUOTA_MARKERS):
+                    raise PhotoQuotaExceeded(
+                        f"FunPay відповів HTTP {response.status_code} на завантаження фото {index} з {total}: {reason}"
+                    )
                 if reason:
                     raise FunPayPageError(
                         f"FunPay відповів HTTP {response.status_code} на завантаження фото {index} з {total}: {reason}"

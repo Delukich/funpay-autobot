@@ -16,6 +16,7 @@ as a fallback, from two refused saves in a row in the same category.
 """
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
@@ -33,7 +34,7 @@ from app.db.models.auto_copy import (
 from app.integrations.funpay.client import FunPayClient
 from app.services import funpay_session, publish_pacing
 from app.services.notifications import notify
-from app.services.competitor_copy import AIGenerationError, copy_and_publish_source_offer
+from app.services.competitor_copy import AIGenerationError, PhotoQuotaPause, copy_and_publish_source_offer
 from app.services.funpay_publisher import (
     UNCERTAIN_PUBLISH_MARKER,
     PublishError,
@@ -57,6 +58,15 @@ SAME_SKIP_REASON_STOP = 3
 # The same offer failing with a FunPay-side error (photos, broken page...) this
 # many times in a row is skipped, so one bad offer cannot block the category.
 OFFER_FAILURES_BEFORE_SKIP = 3
+# A category stopped by an "uncertain" save is checked again by itself: the lot
+# usually shows up in FunPay's list a little later.
+UNCERTAIN_RECHECK = timedelta(minutes=3)
+UNCERTAIN_RECHECKS = 6
+PHOTO_QUOTA_RETRY = timedelta(minutes=30)
+# A category stopped by an error ("needs attention") is tried again by itself
+# after this pause, up to ERROR_AUTO_RETRIES times; then a person is told.
+ERROR_AUTO_RETRY = timedelta(minutes=45)
+ERROR_AUTO_RETRIES = 3
 AI_RETRY = timedelta(minutes=10)
 FUNPAY_RETRY = timedelta(minutes=5)
 # FunPay answered 429 Too Many Requests: the whole account is throttled; the
@@ -67,6 +77,11 @@ _own_user_id: str | None = None
 _funpay_paused_until: datetime | None = None
 # category_id -> recent skip reasons (in memory; a restart just starts over).
 _skip_streaks: dict[int, list[str]] = {}
+# category_id -> how many times an uncertain save was re-checked.
+_uncertain_checks: dict[int, int] = {}
+# category_id -> automatic restarts after an error; categories already reported.
+_error_retries: dict[int, int] = {}
+_attention_reported: set[int] = set()
 # (category_id, offer_id) -> consecutive FunPay-side failures of that offer.
 _offer_failures: dict[tuple[int, int], int] = {}
 
@@ -104,6 +119,9 @@ def reset_state() -> None:
     _rate_limit_backoff.reset()
     _skip_streaks.clear()
     _offer_failures.clear()
+    _uncertain_checks.clear()
+    _error_retries.clear()
+    _attention_reported.clear()
 
 
 FIELD_ERROR_MARKERS = (
@@ -267,6 +285,8 @@ def _skip(entry: AutoCopyCategory, offer_id: int, reason: str, streak: bool = Tr
 def _finish(entry: AutoCopyCategory, status: str, message: str | None) -> None:
     entry.status = status
     entry.last_error = message
+    if status == AUTO_COPY_ERROR:
+        entry.next_try_at = _now() + ERROR_AUTO_RETRY
     logger.info("Auto-copy category %s -> %s. %s", entry.category_id, status, message or "")
 
 
@@ -347,6 +367,12 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
             entry.next_try_at = _now() + FUNPAY_RETRY
             db.commit()
             return f"category {entry.category_id}: FunPay unavailable"
+        except PhotoQuotaPause as exc:
+            db.rollback()
+            entry.next_try_at = _now() + PHOTO_QUOTA_RETRY
+            entry.last_error = f"FunPay: {exc.message}"[:2000]
+            db.commit()
+            return f"category {entry.category_id}: photo upload quota, retry later"
         except ServiceError as exc:
             db.rollback()
             message = exc.message
@@ -361,6 +387,7 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
                 return _pause_funpay(message)
             if message.startswith(UNCERTAIN_PUBLISH_MARKER):
                 _finish(entry, AUTO_COPY_ERROR, f"Лот #{offer.offer_id}: {message}"[:2000])
+                entry.next_try_at = _now() + UNCERTAIN_RECHECK
                 db.commit()
                 return f"category {entry.category_id}: uncertain result, paused"
             if saved and is_limit_message(message):
@@ -420,6 +447,8 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
         entry.save_failures = 0
         entry.last_error = None
         _skip_streaks.pop(entry.category_id, None)
+        _error_retries.pop(entry.category_id, None)
+        _attention_reported.discard(entry.category_id)
         _offer_failures.pop((entry.category_id, offer.offer_id), None)
         if entry.target_count is not None and copied_count(db, entry.category_id) >= entry.target_count:
             _finish(entry, AUTO_COPY_DONE, None)
@@ -429,6 +458,107 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
         return f"published #{result.get('offer_id')}"
 
     return f"category {entry.category_id}: skipped {min(len(pool), CANDIDATES_PER_TICK)} unsuitable offer(s)"
+
+
+def funpay_paused_until() -> datetime | None:
+    """When the global FunPay rate-limit pause ends (None = not paused)."""
+    if _funpay_paused_until is not None and _funpay_paused_until > _now():
+        return _funpay_paused_until
+    return None
+
+
+def _category_name(db: Session, category_id: int) -> str:
+    from app.db.models import FunPayCategory
+
+    category = db.get(FunPayCategory, category_id)
+    return category.name if category is not None else f"#{category_id}"
+
+
+def recover_errors(db: Session) -> None:
+    """Restart categories stopped by an error, so nobody has to press anything.
+
+    "Uncertain" saves are handled by recover_uncertain (they only reconcile).
+    After ERROR_AUTO_RETRIES restarts that did not help, the person is told once.
+    """
+    now = _now()
+    stopped = db.scalars(
+        select(AutoCopyCategory).where(
+            AutoCopyCategory.enabled.is_(True),
+            AutoCopyCategory.status == AUTO_COPY_ERROR,
+        )
+    ).all()
+    for entry in stopped:
+        if UNCERTAIN_PUBLISH_MARKER in (entry.last_error or ""):
+            continue
+        if entry.next_try_at is not None and _aware(entry.next_try_at) > now:
+            continue
+        retries = _error_retries.get(entry.category_id, 0)
+        if retries >= ERROR_AUTO_RETRIES:
+            if entry.category_id not in _attention_reported:
+                _attention_reported.add(entry.category_id)
+                notify(f"⚠️ Автокопіювання: категорія «{_category_name(db, entry.category_id)}» "
+                       f"зупинилась і не відновилась сама після {ERROR_AUTO_RETRIES} спроб. "
+                       f"Причина: {(entry.last_error or '—')[:300]}")
+            continue
+        _error_retries[entry.category_id] = retries + 1
+        logger.info("Auto-copy: category %s restarts by itself (try %s of %s) after: %s",
+                    entry.category_id, retries + 1, ERROR_AUTO_RETRIES, entry.last_error)
+        entry.status = AUTO_COPY_ACTIVE
+        entry.next_try_at = None
+        entry.save_failures = 0
+        _skip_streaks.pop(entry.category_id, None)
+        db.commit()
+
+
+def recover_uncertain(db: Session, client: FunPayClient) -> str | None:
+    """Re-check categories stopped by an uncertain save; resume them when the lot is found.
+
+    Only reconciles (never creates): the saved publication is looked up in the
+    own-offers list again. After UNCERTAIN_RECHECKS tries a human decides.
+    """
+    now = _now()
+    stopped = db.scalars(
+        select(AutoCopyCategory).where(
+            AutoCopyCategory.enabled.is_(True),
+            AutoCopyCategory.status == AUTO_COPY_ERROR,
+            AutoCopyCategory.last_error.contains(UNCERTAIN_PUBLISH_MARKER),
+        )
+    ).all()
+    for entry in stopped:
+        if entry.next_try_at is not None and _aware(entry.next_try_at) > now:
+            continue
+        found = re.search(r"Лот #(\d+)", entry.last_error or "")
+        checks = _uncertain_checks.get(entry.category_id, 0)
+        if not found or checks >= UNCERTAIN_RECHECKS:
+            if entry.category_id not in _attention_reported:
+                _attention_reported.add(entry.category_id)
+                notify(f"⚠️ Автокопіювання: після збереження лота в категорії "
+                       f"«{_category_name(db, entry.category_id)}» FunPay не показав його навіть за кілька "
+                       "перевірок. Перевір вручну, чи лот створено.")
+            continue
+        _uncertain_checks[entry.category_id] = checks + 1
+        try:
+            result = copy_and_publish_source_offer(db, client, entry.category_id, int(found.group(1)))
+        except (ServiceError, PublishError) as exc:
+            db.rollback()
+            message = getattr(exc, "message", str(exc))
+            if _is_rate_limited(message):
+                return _pause_funpay(message)
+            entry.next_try_at = _now() + UNCERTAIN_RECHECK
+            if message.startswith(UNCERTAIN_PUBLISH_MARKER):
+                entry.last_error = f"Лот #{found.group(1)}: {message}"[:2000]
+            db.commit()
+            continue
+        entry.status = AUTO_COPY_ACTIVE
+        entry.last_error = None
+        entry.next_try_at = None
+        entry.save_failures = 0
+        _uncertain_checks.pop(entry.category_id, None)
+        db.commit()
+        logger.info("Auto-copy: category %s resumed, the lot #%s was found (%s).",
+                    entry.category_id, found.group(1), result.get("offer_id"))
+        return f"category {entry.category_id}: resumed after an uncertain save"
+    return None
 
 
 def run_auto_copy_once(db: Session, client: FunPayClient) -> str:
@@ -443,6 +573,11 @@ def run_auto_copy_once(db: Session, client: FunPayClient) -> str:
         return f"waiting: {reason}"
     if not funpay_session.ensure(client, notify):
         return "paused: FunPay session is not logged in (update FUNPAY_GOLDEN_KEY)"
+
+    recover_errors(db)
+    recovered = recover_uncertain(db, client)
+    if recovered:
+        return recovered
 
     now = _now()
     entries = db.scalars(

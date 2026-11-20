@@ -1,6 +1,6 @@
 """Settings and status of the background auto-copy campaign."""
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
 
@@ -15,21 +15,24 @@ from app.api.schemas import SubcategoryResponse, serialize_subcategory
 from app.api.settings import get_or_create_settings
 from app.core.config import settings
 from app.db.models import AutoCopyCategory
-from app.db.models.auto_copy import AUTO_COPY_ACTIVE, AUTO_COPY_DONE
+from app.db.models.auto_copy import AUTO_COPY_ACTIVE, AUTO_COPY_DONE, AUTO_COPY_ERROR
 from app.db.models.category import CATEGORY_KIND_LOTS
 from app.db.session import get_db
 from app.services import publish_pacing
 from app.services.app_settings import (
     MAX_PER_SELLER_LIMIT,
+    MAX_PHOTOS_LIMIT,
     MAX_PHOTO_PAUSE_SECONDS,
     MAX_PRICE_MULTIPLIER,
     MIN_PRICE_MULTIPLIER,
     funpay_currency,
     max_offers_per_seller,
+    max_photos,
     photo_upload_pause,
     price_multiplier,
 )
 from app.services.auto_copy import (
+    funpay_paused_until,
     SORT_LABELS,
     already_copied,
     common_filter,
@@ -71,6 +74,9 @@ class AutoCopyCategoryRead(BaseModel):
     last_error: str | None
     last_run_at: datetime | None
     next_try_at: datetime | None
+    # What the category is doing right now (see wait_state) and until when.
+    wait_kind: str | None = None
+    wait_until: datetime | None = None
 
 
 class PacingRead(BaseModel):
@@ -111,7 +117,9 @@ class AutoCopyRead(BaseModel):
     # Publish a copy without photos when they cannot be moved.
     copy_without_photos: bool = False
     # Seconds between two photo uploads of one copy.
-    photo_upload_pause_seconds: float = 5.0
+    photo_upload_pause_seconds: float = 3.0
+    # How many photos of the original are moved (0 = none).
+    max_photos: int = 3
     # At most this many offers of one seller are copied; 0 = no limit.
     max_offers_per_seller: int = 2
     currency: str | None
@@ -156,6 +164,7 @@ class EnabledUpdate(BaseModel):
 class PhotosUpdate(BaseModel):
     copy_without_photos: bool | None = None
     photo_upload_pause_seconds: float | None = Field(default=None, ge=0, le=MAX_PHOTO_PAUSE_SECONDS)
+    max_photos: int | None = Field(default=None, ge=0, le=MAX_PHOTOS_LIMIT)
 
 
 class PerSellerUpdate(BaseModel):
@@ -183,8 +192,40 @@ class CategoryUpdate(BaseModel):
     use_common: bool = False
 
 
+def wait_state(db: Session, entry: AutoCopyCategory, app_settings) -> tuple[str | None, datetime | None]:
+    """(kind, until) for an enabled category while auto-copy is on, else (None, None)."""
+    now = datetime.now(timezone.utc)
+
+    def later(value):
+        if value is None:
+            return None
+        value = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return value if value > now else None
+
+    if not entry.enabled or not app_settings.auto_copy_enabled:
+        return None, None
+    if entry.status == AUTO_COPY_ERROR:
+        until = later(entry.next_try_at)
+        return ("auto_retry", until) if until else ("needs_attention", None)
+    if entry.status != AUTO_COPY_ACTIVE:
+        return None, None
+    paused = funpay_paused_until()
+    if paused:
+        return "rate_limit", paused
+    until = later(entry.next_try_at)
+    if until:
+        error = entry.last_error or ""
+        kind = "ai" if error.startswith("AI:") else "photo_quota" if "фото" in error else "funpay"
+        return kind, until
+    wait = publish_pacing.wait_seconds(db)
+    if wait > 0:
+        return "pacing", now + timedelta(seconds=wait)
+    return "ready", None
+
+
 def _serialize(db: Session, entry: AutoCopyCategory) -> AutoCopyCategoryRead:
     app_settings = get_or_create_settings(db)
+    wait_kind, wait_until = wait_state(db, entry, app_settings)
     return AutoCopyCategoryRead(
         id=entry.id,
         category=serialize_subcategory(get_subcategory_with_game(db, entry.category_id)),
@@ -203,6 +244,8 @@ def _serialize(db: Session, entry: AutoCopyCategory) -> AutoCopyCategoryRead:
         last_error=entry.last_error,
         last_run_at=entry.last_run_at,
         next_try_at=entry.next_try_at,
+        wait_kind=wait_kind,
+        wait_until=wait_until,
     )
 
 
@@ -249,6 +292,7 @@ def get_auto_copy(db: Session = Depends(get_db)):
         price_multiplier=price_multiplier(db),
         copy_without_photos=bool(app_settings.copy_without_photos_on_failure),
         photo_upload_pause_seconds=photo_upload_pause(db),
+        max_photos=max_photos(db),
         max_offers_per_seller=max_offers_per_seller(db),
         currency=funpay_currency(db),
         funpay_configured=bool(settings.FUNPAY_GOLDEN_KEY),
@@ -304,6 +348,8 @@ def set_photos(data: PhotosUpdate, db: Session = Depends(get_db)):
         app_settings.copy_without_photos_on_failure = data.copy_without_photos
     if data.photo_upload_pause_seconds is not None:
         app_settings.photo_upload_pause_seconds = data.photo_upload_pause_seconds
+    if data.max_photos is not None:
+        app_settings.copy_max_photos = data.max_photos
     db.commit()
     return get_auto_copy(db)
 

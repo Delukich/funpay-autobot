@@ -405,3 +405,54 @@ def test_funpay_field_rejection_skips_offer_instead_of_marking_limit(env):
     entry = env.entry(a)
     assert entry.status == "active" and entry.save_failures == 0
     assert entry.skipped_offer_ids == [1, 2]
+
+
+def _due_now(env, category_id):
+    with env.factory() as db:
+        db.scalars(select(AutoCopyCategory).where(AutoCopyCategory.category_id == category_id)).one().next_try_at = (
+            datetime.now(timezone.utc) - timedelta(seconds=1))
+        db.commit()
+
+
+def test_a_category_stopped_by_an_uncertain_save_resumes_when_the_lot_is_found(env):
+    a = env.catalog["active"]
+    marker = auto_copy.UNCERTAIN_PUBLISH_MARKER
+    env.candidates[a] = [offer(1), offer(2)]
+    env.behaviour[1] = (ServiceError(f"{marker} FunPay підтвердив збереження, але лот поки не знайдено.", 502), True)
+    env.tick()
+    stopped = env.entry(a)
+    assert stopped.status == "error" and marker in stopped.last_error
+    assert stopped.next_try_at is not None  # it will be re-checked by itself
+
+    # FunPay now lists the lot: the re-check finds it and the category resumes.
+    _due_now(env, a)
+    env.behaviour.pop(1)
+    env.calls.clear()
+    assert "resumed" in env.tick()
+    resumed = env.entry(a)
+    assert resumed.status == "active" and resumed.last_error is None
+    assert env.calls == [(a, 1)]  # the same offer was only reconciled, not another one created
+
+
+def test_an_uncertain_category_is_given_up_after_a_few_rechecks(env):
+    a = env.catalog["active"]
+    marker = auto_copy.UNCERTAIN_PUBLISH_MARKER
+    env.candidates[a] = [offer(1)]
+    env.behaviour[1] = (ServiceError(f"{marker} лот поки не знайдено.", 502), True)
+    env.tick()
+    for _ in range(auto_copy.UNCERTAIN_RECHECKS + 2):
+        _due_now(env, a)
+        env.tick()
+    assert env.entry(a).status == "error"  # a human decides now
+    assert auto_copy._uncertain_checks[a] == auto_copy.UNCERTAIN_RECHECKS
+
+
+def test_photo_quota_pauses_the_category_instead_of_skipping_the_offer(env):
+    from app.services.competitor_copy import PhotoQuotaPause
+
+    a = env.catalog["active"]
+    env.candidates[a] = [offer(1), offer(2)]
+    env.behaviour[1] = (PhotoQuotaPause("FunPay тимчасово не приймає нові фото."), False)
+    assert "photo upload quota" in env.tick()
+    entry = env.entry(a)
+    assert 1 not in (entry.skipped_offer_ids or []) and entry.next_try_at is not None

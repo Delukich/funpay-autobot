@@ -184,5 +184,13 @@
   "Чому не замінено: {0}": "Why it was not replaced: {0}",
   "Приклад: в оригіналі 100.00 {0} → у поле «за штуку» піде {1}.": "Example: 100.00 {0} in the original → {1} goes into the “per piece” field.",
   "Старий лот видалено, чекають нового:": "Old lot deleted, waiting for the new one:",
-  "Спершу видаляти старий лот? Він буде видалений ДО публікації нового. Якщо новий лот створити не вдасться, лота не буде, доки бот не повторить публікацію.": "Delete the old lot first? It is deleted BEFORE the new one is published. If the new lot cannot be created, there will be no lot until the bot retries the publication."
+  "Спершу видаляти старий лот? Він буде видалений ДО публікації нового. Якщо новий лот створити не вдасться, лота не буде, доки бот не повторить публікацію.": "Delete the old lot first? It is deleted BEFORE the new one is published. If the new lot cannot be created, there will be no lot until the bot retries the publication.",
+  "Працює: наступний лот — за графіком": "Working: the next lot follows the schedule",
+  "FunPay просить зачекати (забагато запитів)": "FunPay asks to wait (too many requests)",
+  "AI тимчасово недоступний, повтор автоматично": "AI is temporarily unavailable, retrying by itself",
+  "FunPay тимчасово не відповідає, повтор автоматично": "FunPay is temporarily not answering, retrying by itself",
+  "Ліміт завантаження фото на FunPay, повтор автоматично": "FunPay's photo upload limit, retrying by itself",
+  "Зупинилась, відновиться сама": "Stopped, will recover by itself",
+  "Потрібна твоя увага — дивись причину нижче": "Needs your attention — see the reason below",
+  "до {0}": "until {0}"
 }

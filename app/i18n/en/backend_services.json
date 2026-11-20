@@ -155,5 +155,12 @@
   "старий лот видалю наступного разу (зараз іде публікація)": "I will delete the old lot next time (a publication is in progress now)",
   "FunPay не видалив старий лот: {0}": "FunPay did not delete the old lot: {0}",
   "🗑 Старий лот #{0} видалено, нову публікацію відкладено: {1}. Повторю.": "🗑 The old lot #{0} is deleted, the new publication is postponed: {1}. I will retry.",
-  "{0}: заміну ще не опубліковано — {1}": "{0}: the replacement is not published yet — {1}"
+  "{0}: заміну ще не опубліковано — {1}": "{0}: the replacement is not published yet — {1}",
+  "FunPay тимчасово не приймає нові фото (ліміт завантажень акаунта).": "FunPay temporarily does not accept new photos (the account's upload limit).",
+  "⚠️ Автокопіювання: після збереження лота в категорії «{0}» FunPay не показав його навіть за кілька перевірок. Перевір вручну, чи лот створено.": "⚠️ Auto-copy: after a lot was saved in the category “{0}”, FunPay did not show it even after several checks. Check by hand whether the lot was created.",
+  "⚠️ Автокопіювання: категорія «{0}» зупинилась і не відновилась сама після {1} спроб. Причина: {2}": "⚠️ Auto-copy: the category “{0}” stopped and did not recover by itself after {1} tries. Reason: {2}",
+  "Копіювання зайняло понад {0} с (крок «{1}»). Повторю пізніше.": "The copy took longer than {0} s (step “{1}”). I will retry later.",
+  "текст": "text",
+  "фото": "photos",
+  "збереження": "saving"
 }

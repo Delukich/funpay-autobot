@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 import re
+import time
 
 import httpx
 
@@ -44,6 +45,9 @@ class TransientPublishError(PublishError):
 
 
 UNCERTAIN_PUBLISH_MARKER = "[FUNPAY_RESULT_UNCERTAIN]"
+# Pauses (seconds) before re-reading the own-offers list after a save that
+# FunPay confirmed but whose lot is not listed yet.
+RECONCILE_RETRY_DELAYS = (3.0, 6.0, 12.0)
 DESCRIPTION_RETRY_MARKER = "[FUNPAY_DESCRIPTION_RETRY_USED]"
 DESCRIPTION_RETRY_READY_MARKER = "[FUNPAY_DESCRIPTION_RETRY_READY]"
 
@@ -539,15 +543,28 @@ def _publish_offer(
             f"{UNCERTAIN_PUBLISH_MARKER} FunPay прийняв збереження, але перевірити власні лоти "
             "не вдалося. Повторне створення заблоковано до звірки."
         ) from exc
-    if request.known_existing_offer_ids is not None:
-        created = _reconcile_offer(client, offers_after, request)
-        if len(created) > 1:
-            raise UncertainPublishError(
-                f"{UNCERTAIN_PUBLISH_MARKER} FunPay повернув кілька нових лотів із однаковими "
-                "даними. Перевір власні лоти вручну; створення заблоковано."
-            )
-    else:
-        created = _find_offers(offers_after, request)
+    def created_offers(offers):
+        if request.known_existing_offer_ids is not None:
+            found = _reconcile_offer(client, offers, request)
+            if len(found) > 1:
+                raise UncertainPublishError(
+                    f"{UNCERTAIN_PUBLISH_MARKER} FunPay повернув кілька нових лотів із однаковими "
+                    "даними. Перевір власні лоти вручну; створення заблоковано."
+                )
+            return found
+        return _find_offers(offers, request)
+
+    created = created_offers(offers_after)
+    # FunPay lists a just-saved lot a few seconds late: look again a few times
+    # before calling the result uncertain (which stops the category).
+    for delay in RECONCILE_RETRY_DELAYS:
+        if created:
+            break
+        time.sleep(delay)
+        try:
+            created = created_offers(client.get_own_offers(request.node_id))
+        except (httpx.HTTPError, FunPayPageError):
+            break
     if not created:
         # Retrying could create a duplicate, so a human has to check.
         raise UncertainPublishError(

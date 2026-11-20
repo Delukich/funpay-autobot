@@ -1492,6 +1492,16 @@ button:disabled {
     font-size: var(--font-sm);
 }
 
+/* What the category is doing right now: the first, most visible line. */
+.queue-wait {
+    color: var(--text);
+    font-weight: 500;
+}
+
+.queue-wait::before {
+    content: "⏱ ";
+}
+
 .queue-actions {
     display: flex;
     flex-wrap: wrap;

@@ -17,9 +17,9 @@ from app.core.errors import ServiceError
 from app.db.models import FunPayCategory, ListingDraft, Publication
 from app.db.models.category import CATEGORY_KIND_LOTS
 from app.db.session import engine
-from app.integrations.funpay.client import FunPayClient
+from app.integrations.funpay.client import FunPayClient, PhotoQuotaExceeded
 from app.services.app_settings import (
-    copy_target_price, photo_upload_pause, price_multiplier, remember_funpay_currency,
+    copy_target_price, max_photos, photo_upload_pause, price_multiplier, remember_funpay_currency,
 )
 from app.services.market import SPECIAL_FORM_FIELDS, cached_page_and_form
 from app.services.drafts import fit_description, get_readiness_errors
@@ -49,6 +49,45 @@ class AIGenerationError(ServiceError):
 def _key(value: str) -> str:
     value = unicodedata.normalize("NFKC", value).casefold().strip()
     return " ".join(value.rstrip(":").split())
+
+
+class OperationTimeout(ServiceError):
+    """One copy took too long: stop at this step and retry later."""
+
+    status_code = 504
+
+
+def _check_deadline(deadline: float, step: str) -> None:
+    if time.monotonic() > deadline:
+        raise OperationTimeout(
+            f"Копіювання зайняло понад {settings.COPY_OPERATION_TIMEOUT_SECONDS} с (крок «{step}»). "
+            "Повторю пізніше."
+        )
+
+
+class PhotoQuotaPause(ServiceError):
+    """FunPay's upload quota is used up: the copy waits instead of skipping the offer."""
+
+    status_code = 503
+
+
+# While FunPay refuses uploads (its quota), photos are not even tried.
+PHOTO_QUOTA_COOLDOWN_SECONDS = 60 * 60
+_photo_quota_until = 0.0
+
+
+def photo_quota_left() -> float:
+    return max(0.0, _photo_quota_until - time.time())
+
+
+def _remember_photo_quota() -> None:
+    global _photo_quota_until
+    _photo_quota_until = time.time() + PHOTO_QUOTA_COOLDOWN_SECONDS
+
+
+def reset_photo_quota() -> None:
+    global _photo_quota_until
+    _photo_quota_until = 0.0
 
 
 def _without_photos_allowed(db: Session) -> bool:
@@ -303,6 +342,7 @@ def _copy_and_publish_source_offer_locked(
 ) -> dict:
     """Generate RU/EN text (or use reviewed `texts`), create a ready draft, publish it."""
     reviewed = _checked_texts(texts) if texts is not None else None
+    deadline = time.monotonic() + settings.COPY_OPERATION_TIMEOUT_SECONDS
     category = db.get(FunPayCategory, category_id)
     if category is None or category.kind != CATEGORY_KIND_LOTS:
         raise ServiceError("Автопублікація доступна лише для категорій лотів.", 422)
@@ -440,6 +480,7 @@ def _copy_and_publish_source_offer_locked(
 
     factual_data = {"category": source.category, "game": source.game,
                     **source.detail.params, **source.market.params}
+    _check_deadline(deadline, "текст")
     if reviewed is not None:
         ru, en = reviewed["ru"], reviewed["en"]
     else:
@@ -491,17 +532,28 @@ def _copy_and_publish_source_offer_locked(
             422,
         )
 
-    source_images = list(getattr(source.detail, "images", None) or [])
+    _check_deadline(deadline, "фото")
+    # Only the first photos are moved: FunPay limits file uploads per account.
+    source_images = list(getattr(source.detail, "images", None) or [])[:max_photos(db)]
     copied_images = None
     if source_images:
         problem = None
-        try:
-            copied_images = client.copy_offer_images(
-                source_images, source.node_id, pause_seconds=photo_upload_pause(db))
-        except Exception as exc:
-            problem = f"Не вдалося перенести фото конкурента: {_readable(exc)}"
+        if photo_quota_left() > 0:
+            problem = "FunPay тимчасово не приймає нові фото (ліміт завантажень акаунта)."
+        else:
+            try:
+                copied_images = client.copy_offer_images(
+                    source_images, source.node_id, pause_seconds=photo_upload_pause(db))
+            except PhotoQuotaExceeded as exc:
+                _remember_photo_quota()
+                problem = f"Не вдалося перенести фото конкурента: {_readable(exc)}"
+            except Exception as exc:
+                problem = f"Не вдалося перенести фото конкурента: {_readable(exc)}"
         if problem is None and not copied_images:
             problem = "FunPay не повернув ID перенесених фото; публікацію зупинено."
+        if problem is not None and photo_quota_left() > 0 and not _without_photos_allowed(db):
+            # Not this offer's fault: wait for the quota instead of skipping it.
+            raise PhotoQuotaPause(problem)
         if problem is not None:
             # By default a copy is never published with missing photos (no
             # offer-save request has been sent yet). With the option on, it is
@@ -517,6 +569,7 @@ def _copy_and_publish_source_offer_locked(
         # Confirm the hidden images field is part of the actual form payload.
         post_values = build_offer_values(form, request)
 
+    _check_deadline(deadline, "збереження")
     own_offers_before = client.get_own_offers(source.node_id)
 
     db.add(draft)

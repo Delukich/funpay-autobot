@@ -252,5 +252,7 @@
   "Пауза між фото, секунд": "Pause between photos, seconds",
   "Між завантаженнями фото одного лота (випадково до ×1.5). 0 — без паузи. Довша пауза зменшує ризик, що FunPay заблокує завантаження файлів.": "Between the photo uploads of one listing (randomly up to ×1.5). 0 means no pause. A longer pause lowers the risk that FunPay blocks file uploads.",
   "Спершу видаляти старий лот, потім публікувати новий": "Delete the old lot first, then publish the new one",
-  "Звільняє місце, якщо в категорії досягнуто ліміт лотів. Якщо новий лот створити не вдасться, старий уже буде видалено; публікацію бот повторюватиме.": "Frees a place when the category has reached its limit of lots. If the new lot cannot be created, the old one is already deleted; the bot keeps retrying the publication."
+  "Звільняє місце, якщо в категорії досягнуто ліміт лотів. Якщо новий лот створити не вдасться, старий уже буде видалено; публікацію бот повторюватиме.": "Frees a place when the category has reached its limit of lots. If the new lot cannot be created, the old one is already deleted; the bot keeps retrying the publication.",
+  "Скільки фото переносити": "How many photos to move",
+  "Беруться перші фото оригіналу. FunPay обмежує кількість завантажень файлів на акаунт, тому менше фото — більше лотів із фото. 0 — без фото.": "The first photos of the original are taken. FunPay limits file uploads per account, so fewer photos mean more lots with photos. 0 means no photos."
 }

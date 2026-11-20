@@ -48,7 +48,7 @@ class FakeClient:
     def get_own_offers(self, node_id):
         if self.error:
             raise self.error
-        return self.listings.pop(0)
+        return self.listings.pop(0) if len(self.listings) > 1 else self.listings[0]
 
     def get_offer_form(self, node_id):
         return parse_offer_form(FORM_44)
@@ -599,3 +599,16 @@ def test_saved_photos_match_regardless_of_order_and_spaces():
     other = replace(form, fields=[
         replace(f, value="111,333") if f.name == "fields[images]" else f for f in form.fields])
     assert not offer_form_matches_request(CandidateFormClient(other), offer(78, request.title), request)
+
+
+
+def test_a_lot_listed_a_few_seconds_late_is_not_uncertain(monkeypatch):
+    from app.services import funpay_publisher
+
+    monkeypatch.setattr(funpay_publisher, "RECONCILE_RETRY_DELAYS", (0.0, 0.0, 0.0))
+    new = offer(78, REQUEST.title)
+    # Right after the save the list is unchanged; the lot appears on the 2nd re-read.
+    client = FakeClient(before=[], after=[])
+    client.listings = [[], [], [], [new]]
+    result = publish_offer(client, REQUEST)
+    assert result.offer_id == 78

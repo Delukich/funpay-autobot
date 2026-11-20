@@ -77,6 +77,11 @@
     </label>
     <form id="photo-pause-form" class="form-grid">
       <div class="field">
+        <label for="photo-count">{{ _("Скільки фото переносити") }}</label>
+        <input id="photo-count" type="number" min="0" max="10" step="1" required />
+        <p class="field-hint">{{ _("Беруться перші фото оригіналу. FunPay обмежує кількість завантажень файлів на акаунт, тому менше фото — більше лотів із фото. 0 — без фото.") }}</p>
+      </div>
+      <div class="field">
         <label for="photo-pause">{{ _("Пауза між фото, секунд") }}</label>
         <input id="photo-pause" type="number" min="0" max="120" step="1" required />
         <p class="field-hint">{{ _("Між завантаженнями фото одного лота (випадково до ×1.5). 0 — без паузи. Довша пауза зменшує ризик, що FunPay заблокує завантаження файлів.") }}</p>
@@ -318,6 +323,7 @@
   document.getElementById("photos-box").addEventListener("toggle", (event) => {
     if (event.target.open && state) {
       document.getElementById("photo-pause").value = Math.round(Number(state.photo_upload_pause_seconds));
+      document.getElementById("photo-count").value = state.max_photos;
     }
   });
   document.getElementById("per-seller-box").addEventListener("toggle", (event) => {
@@ -368,13 +374,18 @@
     event.preventDefault();
     const message = document.getElementById("photos-message");
     const value = Number(document.getElementById("photo-pause").value);
+    const count = Number(document.getElementById("photo-count").value);
     if (!(value >= 0 && value <= 120)) {
       setMessage(message, "Пауза має бути від 0 до 120 секунд.", "error");
       return;
     }
+    if (!(Number.isInteger(count) && count >= 0 && count <= 10)) {
+      setMessage(message, "Кількість фото — ціле число від 0 до 10.", "error");
+      return;
+    }
     try {
       state = await requestJson("/api/auto-copy/photos", {
-        method: "PUT", body: { photo_upload_pause_seconds: value },
+        method: "PUT", body: { photo_upload_pause_seconds: value, max_photos: count },
       });
       render();
       setMessage(message, "Збережено.", "success");
@@ -437,6 +448,30 @@
   });
 
   // --- state ---------------------------------------------------------------
+  // What a category is doing now, in one clear line.
+  const WAIT_TEXT = {
+    ready: "Працює: наступний лот — за графіком",
+    pacing: "Пауза між лотами",
+    rate_limit: "FunPay просить зачекати (забагато запитів)",
+    ai: "AI тимчасово недоступний, повтор автоматично",
+    funpay: "FunPay тимчасово не відповідає, повтор автоматично",
+    photo_quota: "Ліміт завантаження фото на FunPay, повтор автоматично",
+    auto_retry: "Зупинилась, відновиться сама",
+    needs_attention: "Потрібна твоя увага — дивись причину нижче",
+  };
+
+  function describeWait(entry) {
+    if (!entry.wait_kind || !WAIT_TEXT[entry.wait_kind]) return null;
+    const text = WAIT_TEXT[entry.wait_kind];
+    if (!entry.wait_until) return text;
+    return text + " · " + t("до {0}", formatTime(entry.wait_until));
+  }
+
+  function formatTime(value) {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+  }
+
   function renderState() {
     document.getElementById("state-enabled").textContent = state.enabled ? "Увімкнено" : "Вимкнено";
     const pacing = state.pacing;
@@ -456,6 +491,7 @@
     // Do not overwrite values the user is typing.
     if (!document.getElementById("photos-box").open) {
       document.getElementById("photo-pause").value = Math.round(Number(state.photo_upload_pause_seconds));
+      document.getElementById("photo-count").value = state.max_photos;
     }
     if (!document.getElementById("per-seller-box").open) {
       document.getElementById("per-seller").value = state.max_offers_per_seller;
@@ -577,13 +613,16 @@
       el("span", { className: "muted", textContent: entry.own_filters ? " (власні)" : " (загальні)" })));
 
     const details = [];
+    const waiting = describeWait(entry);
+    if (waiting) details.push(waiting);
     if (entry.status === "done") details.push("Щоб скопіювати ще, збільш ціль у «Критерії і ціль».");
     if (entry.last_error) details.push(entry.last_error);
     if (entry.skipped_count) details.push(`Пропущено непридатних лотів: ${entry.skipped_count}`);
     if (entry.next_try_at) details.push(`Повтор після ${formatDate(entry.next_try_at)}`);
     if (entry.last_run_at) details.push(`Остання спроба: ${formatDate(entry.last_run_at)}`);
     if (details.length) {
-      card.append(el("div", { className: "muted queue-details" }, ...details.map((text) => el("div", { textContent: text }))));
+      card.append(el("div", { className: "muted queue-details" }, ...details.map((text, index) =>
+        el("div", { className: waiting && index === 0 ? "queue-wait" : "", textContent: text }))));
     }
 
     const editorBox = el("div", { className: "queue-panel", hidden: !openEditors.has(entry.id) });

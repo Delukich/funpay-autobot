@@ -62,9 +62,15 @@ class Settings(BaseSettings):
     # Smallest gap between any two requests to funpay.com from this program
     # (all jobs, the panel and the bot together); it grows after HTTP 429.
     FUNPAY_MIN_REQUEST_INTERVAL_SECONDS: float = 0.25
+    # One copy (text, photos, save) must finish within this time; otherwise it
+    # is stopped at the next step and retried later instead of hanging.
+    COPY_OPERATION_TIMEOUT_SECONDS: int = 240
+    # A background cycle running longer than this is reported; the next cycle
+    # waits for it instead of piling up.
+    BACKGROUND_CYCLE_TIMEOUT_SECONDS: int = 900
     # Pause between two photo uploads of one copy (randomly up to 1.5x), so
     # FunPay does not see a burst of images; 0 = no pause.
-    PHOTO_UPLOAD_PAUSE_SECONDS: float = 5.0
+    PHOTO_UPLOAD_PAUSE_SECONDS: float = 3.0
 
     # Watching the originals of copied lots (mode is chosen in Settings).
     # Each original is checked at most this often; a missing one is rechecked

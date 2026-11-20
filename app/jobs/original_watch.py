@@ -6,6 +6,7 @@ import logging
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.integrations.funpay.client import FunPayClient
+from app.jobs.guard import CycleGuard
 from app.services import original_watch
 from app.services.rate_limit import RateLimitBackoff
 from app.services.notifications import notify
@@ -31,6 +32,7 @@ async def original_watch_loop() -> None:
         return
     tick = max(1, settings.ORIGINAL_WATCH_TICK_SECONDS)
     batch_size = max(1, min(1000, settings.ORIGINAL_WATCH_BATCH_SIZE))
+    guard = CycleGuard("Original watch", settings.BACKGROUND_CYCLE_TIMEOUT_SECONDS)
     await asyncio.sleep(max(0, settings.BACKGROUND_START_STAGGER_SECONDS))
     logger.info("Original watch loop started (idle until a mode is chosen in Settings).")
     while True:
@@ -38,8 +40,15 @@ async def original_watch_loop() -> None:
         try:
             # No FunPay session is opened while the watch is off.
             if await asyncio.to_thread(_mode) != "off":
-                result = await asyncio.to_thread(run_once, settings.FUNPAY_GOLDEN_KEY)
-                if result.checked or result.notes:
+                result = await guard.run(run_once, settings.FUNPAY_GOLDEN_KEY)
+                if result is None:  # the previous pass is still running
+                    await asyncio.sleep(pause)
+                    continue
+                noteworthy = (result.suspect or result.gone or result.replaced or result.unknown
+                              or result.notes or result.rate_limited or result.anomaly)
+                if result.checked and not noteworthy:
+                    logger.debug("Original watch: checked %s, all alive.", result.checked)
+                elif result.checked or result.notes:
                     logger.info(
                         "Original watch: checked %s, alive %s, suspect %s, gone %s, replaced %s%s",
                         result.checked, result.alive, result.suspect, result.gone, result.replaced,

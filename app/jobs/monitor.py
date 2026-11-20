@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.db.session import SessionLocal
 from app.integrations.funpay.account import parse_sales
 from app.integrations.funpay.client import FunPayClient
+from app.jobs.guard import CycleGuard
 from app.services import funpay_session
 from app.services.funpay_publisher import TransientPublishError, funpay_errors
 from app.services.account import check_offers, sync_orders
@@ -50,9 +51,10 @@ async def monitor_loop() -> None:
         return
 
     logger.info("Monitor started: every %s minute(s).", settings.MONITOR_INTERVAL_MINUTES)
+    guard = CycleGuard("Monitor", settings.BACKGROUND_CYCLE_TIMEOUT_SECONDS)
     while True:
         try:
-            await asyncio.to_thread(run_monitor_once, settings.FUNPAY_GOLDEN_KEY)
+            await guard.run(run_monitor_once, settings.FUNPAY_GOLDEN_KEY)
         except asyncio.CancelledError:
             raise
         except Exception:

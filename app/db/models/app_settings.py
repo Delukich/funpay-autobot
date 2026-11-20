@@ -46,6 +46,8 @@ class AppSettings(Base):
     # When the competitor's photos cannot be moved to our account, publish the
     # copy without photos instead of skipping it (off: a copy always has them).
     copy_without_photos_on_failure: Mapped[bool] = mapped_column(default=False, server_default="false")
+    # How many photos of the competitor's offer are moved; None = 3.
+    copy_max_photos: Mapped[int | None] = mapped_column(nullable=True)
     # Seconds between two photo uploads of one copy; None = PHOTO_UPLOAD_PAUSE_SECONDS.
     photo_upload_pause_seconds: Mapped[float | None] = mapped_column(nullable=True)
     # At most this many offers of one seller are copied (0 = no limit); None = 2.

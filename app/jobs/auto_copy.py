@@ -10,6 +10,7 @@ import logging
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.integrations.funpay.client import FunPayClient
+from app.jobs.guard import CycleGuard
 from app.services.auto_copy import run_auto_copy_once
 
 logger = logging.getLogger(__name__)
@@ -39,14 +40,17 @@ async def auto_copy_loop() -> None:
     # Last of the three background jobs to start (see BACKGROUND_START_STAGGER_SECONDS).
     await asyncio.sleep(max(0, 2 * settings.BACKGROUND_START_STAGGER_SECONDS))
     logger.info("Auto-copy loop started (checks every %s s).", interval)
+    guard = CycleGuard("Auto-copy", settings.BACKGROUND_CYCLE_TIMEOUT_SECONDS)
     while True:
         try:
             # Do not open a FunPay session while auto-copy is switched off.
-            if await asyncio.to_thread(_is_enabled):
-                outcome = await asyncio.to_thread(run_once, settings.FUNPAY_GOLDEN_KEY)
-                if outcome != _last_outcome:
+            if not guard.busy and await asyncio.to_thread(_is_enabled):
+                outcome = await guard.run(run_once, settings.FUNPAY_GOLDEN_KEY)
+                if outcome is not None and outcome != _last_outcome:
                     logger.info("Auto-copy: %s", outcome)
                     _last_outcome = outcome
+            elif guard.busy:
+                guard._report()
         except asyncio.CancelledError:
             raise
         except Exception:

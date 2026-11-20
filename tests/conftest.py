@@ -32,6 +32,14 @@ def no_request_spacing_in_tests():
 
 
 @pytest.fixture(autouse=True)
+def no_reconcile_waiting(monkeypatch):
+    """Tests do not wait for FunPay to list a saved lot."""
+    from app.services import funpay_publisher
+
+    monkeypatch.setattr(funpay_publisher, "RECONCILE_RETRY_DELAYS", (0.0, 0.0))
+
+
+@pytest.fixture(autouse=True)
 def no_photo_upload_pause(monkeypatch):
     """Photo uploads in tests do not wait between files."""
     from app.core.config import settings

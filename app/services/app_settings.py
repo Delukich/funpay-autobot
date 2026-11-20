@@ -58,6 +58,8 @@ def price_multiplier(db: Session) -> Decimal:
     return Decimal(value) if value else Decimal("1")
 
 
+DEFAULT_MAX_PHOTOS = 3
+MAX_PHOTOS_LIMIT = 10
 DEFAULT_MAX_PER_SELLER = 2
 MAX_PER_SELLER_LIMIT = 50
 MAX_PHOTO_PAUSE_SECONDS = 120
@@ -70,6 +72,13 @@ def max_offers_per_seller(db: Session) -> int:
     return DEFAULT_MAX_PER_SELLER if value is None else int(value)
 
 
+def max_photos(db: Session) -> int:
+    """How many photos of the original are moved to a copy (0 = none)."""
+    app = db.get(AppSettings, 1)
+    value = getattr(app, "copy_max_photos", None) if app else None
+    return DEFAULT_MAX_PHOTOS if value is None else max(0, min(MAX_PHOTOS_LIMIT, int(value)))
+
+
 def photo_upload_pause(db: Session) -> float:
     """Seconds between two photo uploads of one copy (UI value, else .env)."""
     from app.core.config import settings
@@ -77,7 +86,7 @@ def photo_upload_pause(db: Session) -> float:
     app = db.get(AppSettings, 1)
     value = getattr(app, "photo_upload_pause_seconds", None) if app else None
     if value is None:
-        value = getattr(settings, "PHOTO_UPLOAD_PAUSE_SECONDS", 5.0)
+        value = getattr(settings, "PHOTO_UPLOAD_PAUSE_SECONDS", 3.0)
     return max(0.0, float(value))
 
 
