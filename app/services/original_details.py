@@ -33,6 +33,7 @@ def get_original_details(
                 client,
                 category.id,
                 category.funpay_id,
+                require_form=False,  # works in a category at its limit too
             )
             market_offer = next(
                 (offer for offer in page.offers if offer.offer_id == offer_id),

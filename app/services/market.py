@@ -21,7 +21,7 @@ from app.db.models import Product
 from app.db.models.category import CATEGORY_KIND_LOTS
 from app.integrations.funpay.client import FunPayClient
 from app.integrations.funpay.market import CategoryPage, MarketOffer, parse_category_page
-from app.integrations.funpay.offers import OfferForm
+from app.integrations.funpay.offers import FunPayPageError, OfferForm
 from app.services.app_settings import max_offers_per_seller, remember_funpay_currency
 from app.services.drafts import TITLE_MAX_LENGTH
 from app.services.funpay_categories import get_subcategory_with_game
@@ -349,7 +349,7 @@ def _load_matched_offers(
         page, form, fetched_at = cached
     else:
         page = parse_category_page(client.get_category_page(node_id))
-        form = client.get_offer_form(node_id)
+        form = _optional_form(client, node_id)
         fetched_at = time.time()
         _cache[category_id] = (page, form, fetched_at)
 
@@ -381,16 +381,28 @@ def _load_matched_offers(
     return item, page, form, fetched_at, priced, offers, excluded, regular
 
 
-def cached_page_and_form(client: FunPayClient, category_id: int, node_id: int):
+def _optional_form(client: FunPayClient, node_id: int):
+    """The new-lot form, or None when FunPay does not offer it (category at its limit)."""
+    try:
+        return client.get_offer_form(node_id)
+    except FunPayPageError:
+        return None
+
+
+def cached_page_and_form(client: FunPayClient, category_id: int, node_id: int, require_form: bool = True):
     """Category page and offer form, reusing the analysis cache (fewer FunPay hits).
 
     The form is for reading field structure only; publishing loads a fresh one.
+    Read-only callers pass require_form=False: they work in a full category too
+    (the form is then None). Copying keeps require_form=True, so a category at
+    its limit still reports FunPay's own notice.
     """
     cached = _cache.get(category_id)
-    if cached and time.time() - cached[2] < CACHE_SECONDS:
+    if cached and time.time() - cached[2] < CACHE_SECONDS and (cached[1] is not None or not require_form):
         return cached[0], cached[1]
-    page = parse_category_page(client.get_category_page(node_id))
-    form = client.get_offer_form(node_id)
+    page = cached[0] if cached and time.time() - cached[2] < CACHE_SECONDS else parse_category_page(
+        client.get_category_page(node_id))
+    form = client.get_offer_form(node_id) if require_form else _optional_form(client, node_id)
     _cache[category_id] = (page, form, time.time())
     return page, form
 
@@ -466,7 +478,7 @@ def analyze_category(
     )
     node_id = item.subcategory.funpay_id
     remember_funpay_currency(
-        db, next((offer.currency for offer in offers if offer.currency), None) or form.currency
+        db, next((offer.currency for offer in offers if offer.currency), None) or (form.currency if form else None)
     )
     top = strongest_offers(regular, per_seller=max_offers_per_seller(db))
 
@@ -492,7 +504,7 @@ def analyze_category(
         node_id=node_id,
         game=item.game.name + (f" ({item.game.region})" if item.game.region else ""),
         category=item.subcategory.name,
-        currency=next((offer.currency for offer in offers if offer.currency), None) or form.currency,
+        currency=next((offer.currency for offer in offers if offer.currency), None) or (form.currency if form else None),
         total=len(priced),
         matched=len(offers),
         filters=filters,

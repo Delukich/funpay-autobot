@@ -48,7 +48,7 @@ def test_original_details_combines_detail_and_category_data(monkeypatch):
     monkeypatch.setattr(
         original_details,
         "cached_page_and_form",
-        lambda client, category_id, node_id: (
+        lambda client, category_id, node_id, require_form=True: (
             SimpleNamespace(offers=[offer]),
             None,
         ),
@@ -190,7 +190,7 @@ def test_redirected_offer_is_unavailable_even_if_category_cache_has_it(monkeypat
     monkeypatch.setattr(
         original_details,
         "cached_page_and_form",
-        lambda client, category_id, node_id: (
+        lambda client, category_id, node_id, require_form=True: (
             SimpleNamespace(offers=[stale_offer]),
             None,
         ),
