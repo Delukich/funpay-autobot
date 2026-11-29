@@ -1,4 +1,5 @@
 {
+  "Видаляю...": "Deleting...",
   "Повернути в чернетки": "Move back to drafts",
   "Повернуто типові значення з .env.": "Default values from .env restored.",
   "Повтор після {0}": "Retry after {0}",

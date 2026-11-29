@@ -1,6 +1,6 @@
 # FunPay AutoBot: setup from scratch (Windows)
 
-A guide for a computer with nothing installed yet. It takes about 30–40 minutes.
+A step-by-step guide for a Windows computer with no project dependencies installed.
 Run every command in **PowerShell** (Start → type "PowerShell" → Enter).
 
 ---
@@ -16,13 +16,14 @@ Run every command in **PowerShell** (Start → type "PowerShell" → Enter).
 ## 1. Install the programs
 
 ### Python 3.13
+Python 3.13 is the version used by CI. The repository does not declare a formal minimum Python version.
 1. Download the **3.13** installer from https://www.python.org/downloads/windows/ (Windows installer, 64-bit).
 2. On the first screen **tick "Add python.exe to PATH"**, then click "Install Now".
 3. Check it in a **new** PowerShell window:
    ```powershell
    python --version
    ```
-   It must print `Python 3.13.x`.
+   It should print `Python 3.13.x`.
 
 ### Git
 1. Download it from https://git-scm.com/download/win and install with the default options.
@@ -83,15 +84,19 @@ From here on every command runs through `.venv\Scripts\python.exe`, so you never
 > ⚠️ This key gives full access to your FunPay account. Never send it to anyone or publish it.
 > If you sign out on the website the key stops working; get a new one the same way.
 
-### AI key (Groq, free)
-1. Sign up at https://console.groq.com (no card needed).
-2. Open https://console.groq.com/keys → **Create API Key** → copy the key.
+### AI provider (optional)
+Choose a remote provider and follow its current account and key setup instructions. Provider terms, availability, and pricing may change.
 
-Optional fallback: a Gemini key from https://aistudio.google.com/apikey.
+- Groq: https://console.groq.com/keys
+- Gemini: https://aistudio.google.com/apikey
+- OpenRouter: https://openrouter.ai/keys
+- Ollama: install and run Ollama locally, then make the selected model available on this computer.
+
+At least one configured provider is needed for AI rewriting. Add only providers you intend to use to `AI_PROVIDERS`; include Ollama only when its local service is running.
 
 ### Telegram bot (optional)
 1. In Telegram open **@BotFather** → `/newbot` → choose a name and a username. Copy the **token**.
-   **Everyone needs their own bot:** two computers must never use the same token (see Troubleshooting).
+   Run only one polling instance for a bot token at a time. Multiple authorized Telegram user IDs can use the same bot instance.
 2. Find your ID: message **@userinfobot**; it answers with a number (`Id: 123456789`).
 3. Open your new bot and press **Start** (otherwise it cannot write to you).
 
@@ -116,16 +121,19 @@ DB_PASSWORD=the_password_from_step_2
 FUNPAY_GOLDEN_KEY=your_golden_key_value
 
 GROQ_API_KEY=your_groq_key
-# if Ollama is not installed, remove it from the list:
+# Include only providers you intend to use; include Ollama only if it is running locally.
 AI_PROVIDERS=groq,gemini,openrouter
 
 # Telegram (if you created a bot):
 TELEGRAM_BOT_TOKEN=token_from_BotFather
-TELEGRAM_CHAT_ID=your_ID
 TELEGRAM_ALLOWED_USER_IDS=your_ID
+
+# Optional destination for outbound notifications:
+TELEGRAM_CHAT_ID=your_ID
 ```
 
 Save the file (Ctrl+S) and close it.
+Replace every placeholder you use. Keep `.env` private; it contains account credentials.
 
 ---
 
@@ -145,7 +153,7 @@ The easiest way: double-click **`Start FunPayAutoBot.bat`** in the project folde
 
 - applies the database updates, starts the server and opens the panel in your browser;
 - opens a terminal window, which **is** the program: while it is open the app runs. Close the window (or press **Ctrl+C**) to stop it;
-- just opens the panel if the app is already running.
+- if port 8000 is occupied, opens the panel URL; confirm that the page belongs to this application.
 
 To start it from a desktop icon, right-click the file → **Send to → Desktop (create shortcut)**. To start it with Windows, put the shortcut into the folder that `Win + R` → `shell:startup` opens.
 
@@ -156,7 +164,7 @@ Or start it by hand:
 ```
 
 - Open **http://127.0.0.1:8000** in the browser: this is the control panel.
-- The Telegram bot starts **together with the server** (when the token and ID are filled in). Send the bot `/start`.
+- The Telegram bot starts **together with the server** when a bot token and allowed user IDs are configured. Send the bot `/start`.
 - Do not close the PowerShell window while you need the app. Stop it with **Ctrl+C**.
 
 The panel and the bot speak English or Ukrainian: use the switch at the bottom of the menu (or `/language` in the bot).
@@ -166,7 +174,7 @@ The panel and the bot speak English or Ukrainian: use the switch at the bottom o
 ## 9. First setup in the panel
 
 1. **Settings** → "Check connection" (it must show your FunPay account) → "Sync catalog" (downloads the FunPay games and categories; a minute or two).
-2. **Auto-copy** → "Pause between lots and daily limit": to begin with, keep a 30–120 s pause and a limit of 50 per day.
+2. **Auto-copy** → "Pause between lots and daily limit": review the configured pacing values and set values appropriate for your account and use.
 3. Optional: "Copy price (multiplier)": `1` means the competitor's price, `1.2` means 20% more.
 4. **Common criteria** (on the same page): which competitor lots to copy (seller rating, reviews, price, online only…) and in what order. They apply to **every** category without its own criteria, so you set them once.
 5. **Add a category**: choose a FunPay category and the number of copies. It follows the common criteria by default; pick "Own criteria" to set separate ones for that category only.
@@ -203,11 +211,11 @@ The same is available in Telegram: the **"⚙️ Auto-copy"** button (categories
 | `python` not found | Reinstall Python with "Add python.exe to PATH" ticked and open a **new** PowerShell window. |
 | `password authentication failed` | The password in `DB_PASSWORD` differs from the one you set in step 2. |
 | `connection refused` / database unavailable | The PostgreSQL service is not running: Start → "Services" → `postgresql-x64-…` → Start. |
-| `address already in use` / port 8000 is taken | The server is already running in another window. Close it or start with `--port 8001`. |
+| `address already in use` / port 8000 is taken | Check whether this application is already running. The panel currently expects port 8000; changing only Uvicorn's port is not supported by its Host validation. Stop the conflicting listener before starting the application. |
 | A red banner about the FunPay session in the panel | The `golden_key` is out of date: take a new one (step 5), put it in `.env`, restart the server. |
-| Telegram reports `Conflict: terminated by other getUpdates request` | The bot is running twice (for example in two windows, or on two computers with the same token). Keep one instance; every person needs their own bot. |
+| Telegram reports `Conflict: terminated by other getUpdates request` | More than one process is polling with the same bot token. Keep one instance running for that token. |
 | The bot answers "Access denied" | Your ID is not in `TELEGRAM_ALLOWED_USER_IDS`. |
 | `DLL load failed ... Application Control policy` | Run `$env:DISABLE_SQLALCHEMY_CEXT = "1"`, then `.venv\Scripts\python.exe -m pip install --force-reinstall --no-deps --no-binary sqlalchemy SQLAlchemy==2.1.4`. |
-| AI does not generate text | Check `GROQ_API_KEY`; the free limit may be used up: add a Gemini key as a fallback. |
+| AI does not generate text | Check the selected providers, their credentials and model configuration, and whether local Ollama is running if selected. Provider availability and quotas are controlled by each provider. |
 
 A detailed description of every setting and feature is in the [README](../README.md).

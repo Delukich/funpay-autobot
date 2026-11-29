@@ -164,6 +164,35 @@ def test_pages_stay_ukrainian_by_default(client, path):
     assert CYRILLIC.search(visible_text(page.text))
 
 
+@pytest.mark.parametrize(
+    ("accept_language", "expected_text", "cancel_label", "delete_label"),
+    [
+        (
+            "en-US,en;q=0.9",
+            "Remove the category from auto-copy? Published listings will stay.",
+            "Cancel",
+            "Delete",
+        ),
+        (
+            "uk-UA,uk;q=0.9",
+            "Прибрати категорію з автокопіювання? Опубліковані лоти залишаться.",
+            "Скасувати",
+            "Видалити",
+        ),
+    ],
+)
+def test_auto_copy_delete_dialog_is_localized(
+    client, accept_language, expected_text, cancel_label, delete_label
+):
+    page = client.get("/auto-copy", headers={"Accept-Language": accept_language})
+    assert page.status_code == 200
+    dialog = page.text.split('<dialog id="delete-category-dialog"', 1)[1].split("</dialog>", 1)[0]
+    dialog_text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", dialog)).strip()
+    assert expected_text in dialog_text
+    assert cancel_label in dialog_text
+    assert delete_label in dialog_text
+
+
 def test_language_follows_the_browser_and_the_cookie(client):
     english = client.get("/", headers={"Accept-Language": "en"})
     assert 'data-language="en"' in english.text and "Overview" in english.text

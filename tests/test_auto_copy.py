@@ -7,7 +7,13 @@ import pytest
 from sqlalchemy import select
 
 from app.core.errors import ServiceError
-from app.db.models import AppSettings, AutoCopyCategory, ListingDraft, Publication
+from app.db.models import (
+    AppSettings,
+    AutoCopyCategory,
+    FunPayCategory,
+    ListingDraft,
+    Publication,
+)
 from app.integrations.funpay.market import MarketOffer
 from app.services import auto_copy, publish_pacing
 from app.services.competitor_copy import AIGenerationError
@@ -216,6 +222,53 @@ def test_api_manage_categories(client, catalog):
     assert client.put("/api/auto-copy/enabled", json={"enabled": True}).json()["enabled"] is True
     state = client.delete(f"/api/auto-copy/categories/{second}").json()
     assert len(state["categories"]) == 1
+
+
+def test_api_delete_categories_sequentially_after_refresh_and_patch(
+    client, catalog, api_session_factory
+):
+    with api_session_factory() as db:
+        extras = [
+            FunPayCategory(
+                kind="lots",
+                funpay_id=9000 + index,
+                name=f"Extra category {index}",
+                parent_id=catalog["game"],
+            )
+            for index in range(2)
+        ]
+        db.add_all(extras)
+        db.flush()
+        extra_ids = [item.id for item in extras]
+        db.commit()
+
+    category_ids = [catalog["active"], catalog["inactive"], *extra_ids]
+    for category_id in category_ids:
+        response = client.post("/api/auto-copy/categories", json={"category_id": category_id})
+        assert response.status_code == 201, response.text
+
+    refreshed = client.get("/api/auto-copy").json()
+    entry_ids = {item["category"]["id"]: item["id"] for item in refreshed["categories"]}
+    patched = client.patch(
+        f"/api/auto-copy/categories/{entry_ids[category_ids[1]]}",
+        json={"target_count": 4},
+    )
+    assert patched.status_code == 200
+
+    refreshed = client.get("/api/auto-copy").json()
+    entry_ids = {item["category"]["id"]: item["id"] for item in refreshed["categories"]}
+    remaining = category_ids.copy()
+    first_entry_id = entry_ids[category_ids[0]]
+    for index, category_id in enumerate(category_ids):
+        response = client.delete(f"/api/auto-copy/categories/{entry_ids[category_id]}")
+        assert response.status_code == 200, response.text
+        remaining.remove(category_id)
+        assert [item["category"]["id"] for item in response.json()["categories"]] == remaining
+
+        if index == 0:
+            assert client.delete(f"/api/auto-copy/categories/{first_entry_id}").status_code == 404
+
+    assert client.get("/api/auto-copy").json()["categories"] == []
 
 
 def test_api_restart_resumes_finished_category(client, catalog, api_session_factory):

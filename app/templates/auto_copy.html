@@ -145,6 +145,18 @@
   <p id="list-message" class="message" role="status"></p>
   <div id="queue" class="queue-list"><p class="muted">{{ _("Завантаження...") }}</p></div>
 </section>
+
+<dialog id="delete-category-dialog" class="auto-copy-delete-dialog"
+        aria-labelledby="delete-category-dialog-title">
+  <h2 id="delete-category-dialog-title">
+    {{ _("Прибрати категорію з автокопіювання? Опубліковані лоти залишаться.") }}
+  </h2>
+  <p id="delete-category-message" class="message" role="status" aria-live="polite"></p>
+  <div class="actions">
+    <button id="delete-category-cancel" type="button">{{ _("Скасувати") }}</button>
+    <button id="delete-category-confirm" type="button" class="btn-danger">{{ _("Видалити") }}</button>
+  </div>
+</dialog>
 {% endblock %}
 
 {% block scripts %}
@@ -504,7 +516,7 @@
     }
   }
 
-  async function patch(id, body, confirmText) {
+  async function patch(id, body, confirmText, errorTarget = listMessage) {
     if (confirmText && !confirm(confirmText)) return false;
     try {
       state = await requestJson(`/api/auto-copy/categories/${id}`, body === null
@@ -512,10 +524,68 @@
       setMessage(listMessage, "");
       return true;
     } catch (error) {
-      setMessage(listMessage, error.message, "error");
+      setMessage(errorTarget, error.message, "error");
       return false;
     }
   }
+
+  const deleteCategoryDialog = document.getElementById("delete-category-dialog");
+  const deleteCategoryMessage = document.getElementById("delete-category-message");
+  const deleteCategoryCancel = document.getElementById("delete-category-cancel");
+  const deleteCategoryConfirm = document.getElementById("delete-category-confirm");
+  let deleteCategoryId = null;
+  let deleteCategoryPending = false;
+
+  function openDeleteCategoryDialog(id) {
+    if (deleteCategoryPending) return;
+    deleteCategoryId = id;
+    setMessage(deleteCategoryMessage, "");
+    deleteCategoryDialog.showModal();
+    deleteCategoryCancel.focus();
+  }
+
+  deleteCategoryCancel.addEventListener("click", () => {
+    if (deleteCategoryPending) return;
+    deleteCategoryId = null;
+    deleteCategoryDialog.close();
+  });
+  deleteCategoryDialog.addEventListener("cancel", (event) => {
+    if (deleteCategoryPending) {
+      event.preventDefault();
+    } else {
+      deleteCategoryId = null;
+    }
+  });
+  deleteCategoryDialog.addEventListener("click", (event) => {
+    if (event.target === deleteCategoryDialog && !deleteCategoryPending) {
+      deleteCategoryId = null;
+      deleteCategoryDialog.close();
+    }
+  });
+  deleteCategoryConfirm.addEventListener("click", async () => {
+    const id = deleteCategoryId;
+    if (id === null || deleteCategoryPending) return;
+
+    deleteCategoryPending = true;
+    deleteCategoryDialog.setAttribute("aria-busy", "true");
+    deleteCategoryCancel.disabled = true;
+    deleteCategoryConfirm.disabled = true;
+    setMessage(deleteCategoryMessage, "Видаляю...");
+    try {
+      if (await patch(id, null, null, deleteCategoryMessage)) {
+        openEditors.delete(id);
+        previews.delete(id);
+        deleteCategoryId = null;
+        deleteCategoryDialog.close();
+        render();
+      }
+    } finally {
+      deleteCategoryPending = false;
+      deleteCategoryDialog.removeAttribute("aria-busy");
+      deleteCategoryCancel.disabled = false;
+      deleteCategoryConfirm.disabled = false;
+    }
+  });
 
   function button(text, onClick, className = "btn-small") {
     const item = el("button", { type: "button", className, textContent: text });
@@ -658,11 +728,7 @@
                 `Повернути ${entry.skipped_count} пропущених лотів у чергу на копіювання?`)) render();
             })
           : null,
-      button("Прибрати", async () => {
-        if (await patch(entry.id, null, "Прибрати категорію з автокопіювання? Опубліковані лоти залишаться.")) {
-          openEditors.delete(entry.id); previews.delete(entry.id); render();
-        }
-      }, "btn-small btn-danger"),
+      button("Прибрати", () => openDeleteCategoryDialog(entry.id), "btn-small btn-danger"),
     ));
 
     if (openEditors.has(entry.id)) {

@@ -12,10 +12,20 @@ application       REST API (app/api)  ───────────►  serv
 infrastructure                                    PostgreSQL    FunPay    AI providers
 ```
 
-- `app/api` – thin FastAPI routers: validation, serialization, HTTP errors.
-- `app/services` – all business rules. The Telegram bot reuses these (and the router functions) instead of re-implementing them.
-- `app/jobs` – long-running asyncio loops started by the FastAPI lifespan: publication worker, auto-copy, original watch, monitor, Telegram polling.
-- `app/integrations/funpay` – an `httpx` client plus HTML parsers for category pages, offer pages, the offer form and account pages.
+The main directories are:
+
+- `app/main.py` – creates the FastAPI application, installs local-access checks, mounts routers, and starts configured background tasks through the application lifespan.
+- `app/api` – FastAPI routes, request validation, response serialization, and HTTP-level error handling.
+- `app/services` – shared business operations for markets, drafts, publishing, pacing, auto-copy, monitoring, language, and AI-provider selection.
+- `app/integrations/funpay` – an `httpx` client and parsers for FunPay category, offer, form, and account pages.
+- `app/integrations/telegram.py` and `app/telegram` – notification delivery and the aiogram control bot. The bot applies an access allowlist and delegates operations to the same application operations used by the web panel.
+- `app/jobs` – asynchronous loops for publication processing, auto-copy, original-listing monitoring, and account monitoring. Telegram polling is started by the application lifespan when configured; it is not an `app/jobs` module.
+- `app/db/models` and `migrations` – SQLAlchemy models and Alembic schema history. PostgreSQL is the runtime database.
+- `app/templates` and `app/static` – server-rendered pages, browser scripts, styles, and static assets.
+- `app/core` and `app/i18n` – configuration, errors, translation logic, and English catalogs for Ukrainian source messages.
+- `tests` – unit and API tests using SQLite fixtures, saved markup, and mocked clients/transports.
+
+The web panel is the primary interface. The Telegram bot has its own handlers and keyboards; auto-copy operations are adapted to the same application operations used by the web API rather than maintaining a separate queue implementation.
 
 ## Copying a competitor listing
 
@@ -37,15 +47,15 @@ Entry point: `competitor_copy.copy_and_publish_source_offer`. The pipeline is or
 
 One rule everywhere: the price seen in the original lot (on the category page) times the *price multiplier* goes into the "price per piece" field of the offer form as it is (`app_settings.copy_target_price`: 300 × 1.1 = 330). FunPay adds its own marketplace fee on top of the form price, so the app never calculates the fee itself. Copying (auto-copy, the Market button, replacement of vanished originals), the copy preview and lots composed from market statistics all follow this rule.
 
-## Publishing without duplicates
+## Duplicate-risk controls
 
 FunPay does not return the id of a created offer. `funpay_publisher.publish_offer`:
 
 - stores a snapshot of the seller's offers in the category **before** the save request,
 - after saving, diffs the offer list and matches the new offer by its full form payload,
-- raises an *uncertain result* error (never retried automatically) when the request or the follow-up listing fails, or when zero or several candidates match.
+- raises an *uncertain result* error and does not blindly retry when the save outcome cannot be reconciled or when zero or several candidates match.
 
-Uncertain publications are surfaced in the UI and can be reconciled manually by entering the offer id.
+These controls reduce duplicate risk; they cannot guarantee the remote marketplace state in every network or service failure. Uncertain publications are surfaced in the UI and can be reconciled manually by entering the offer id.
 
 ## Auto-copy
 
@@ -77,7 +87,7 @@ A mass-anomaly guard ignores a batch where most originals appear gone at once. I
 
 ## AI text generation
 
-`ai_text.rewrite_listing_bilingual` tries providers in the configured order (Groq → Gemini → OpenRouter → Ollama). Each provider/model has a cooldown after a rate-limit response; providers without a key are skipped. One request returns both languages as JSON, which is validated (language checks, minimum length, line limit) before use.
+`ai_text.rewrite_listing_bilingual` tries the configured providers in order (Groq, Gemini, OpenRouter, and/or Ollama). Providers without the required configuration are skipped. Provider/model cooldowns and retries are applied to selected transient failures. A successful bilingual generation returns Russian and English text together as JSON, which is validated before use. Provider pricing, availability, and quotas are external and may change.
 
 ## Telegram bot
 
@@ -88,9 +98,9 @@ The bot can run inside the web server process or alone; a cross-process lock on 
 ## Testing strategy
 
 - Unit and API tests run against in-memory SQLite with FastAPI's `TestClient`.
-- FunPay behaviour is covered by saved HTML fixtures and fake clients; nothing in the suite performs a real request.
+- FunPay behavior is covered by saved HTML fixtures, fake clients, and mock transports; tests do not require live FunPay access.
 - Telegram handlers are tested with fake `Message` / `CallbackQuery` objects and an in-memory FSM storage.
-- Database schema drift is checked with `alembic check` in CI.
+- CI runs the test suite and applies/checks migrations against a PostgreSQL service.
 
 ## Internationalisation
 
@@ -100,18 +110,18 @@ The interface exists in Ukrainian (the source language) and English.
 
 ```json
 {
-  "Зберегти": "Save",
-  "Показано {0} із {1} чернеток": "Showing {0} of {1} drafts"
+  "source-language message": "English translation",
+  "source-language pattern {0}": "Translated pattern {0}"
 }
 ```
 
-Strings with `{0}`, `{1}`… are *patterns*. Text that the code builds at run time (f-strings, template literals) is matched against the patterns and its parts are put back into the translation, so the code that produces it stays free of translation calls. Arguments are translated recursively, and multi-line or `" · "`/`", "`-joined text is translated part by part. A text without a translation is shown as it is, so the interface degrades gracefully.
+Strings with `{0}`, `{1}`… are *patterns*. The catalog keys are Ukrainian source strings; the example uses generic labels to keep this document readable in English. Text that the code builds at run time (f-strings, template literals) is matched against the patterns and its parts are put back into the translation, so the code that produces it stays free of translation calls. Arguments are translated recursively, and multi-line or `" · "`/`", "`-joined text is translated part by part. A text without a translation is shown as it is, so the interface degrades gracefully.
 
 One algorithm, three places (`app/core/i18n.py`, mirrored in `app/static/app.js`):
 
 | Where | How |
 | --- | --- |
-| Jinja templates | `{{ _("Зберегти") }}`; the language comes from the request |
+| Jinja templates | `{{ _(message_id) }}`; the language comes from the request |
 | Browser scripts | `window.I18N` (served by `/i18n.js`) plus a thin layer over `textContent`, `append`, `confirm`… that translates the text on its way to the page |
 | Python messages (API errors, notifications) | translated at the boundary: the error handlers translate `detail`, `send_telegram` translates the notification |
 | Telegram bot | an aiogram session middleware translates texts, captions and button labels of every outgoing request |
