@@ -122,7 +122,7 @@ def test_status_is_read_through_the_api(db):
     overview = run(service.get_overview())
     assert overview.enabled is False and overview.categories == []
     with db.factory() as session:
-        session.get(AppSettings, 1).auto_copy_enabled = True
+        session.add(AppSettings(id=1, auto_copy_enabled=True))
         session.commit()
     assert run(service.get_overview()).enabled is True
 
@@ -156,9 +156,8 @@ def test_enabling_needs_confirmation_and_disabling_does_not(db, monkeypatch):
 
 
 def test_disable_really_turns_auto_copy_off(db):
-    run(service.get_overview())  # creates the settings row
     with db.factory() as session:
-        session.get(AppSettings, 1).auto_copy_enabled = True
+        session.add(AppSettings(id=1, auto_copy_enabled=True))
         session.commit()
     press("ac:off")
     with db.factory() as session:

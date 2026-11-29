@@ -1,9 +1,13 @@
 """Telegram auto-copy: criteria, order of choice and restart of a category."""
 
+import re
+
 import pytest
+from aiogram.methods import SendMessage
 
 from app.db.models import AppSettings, AutoCopyCategory
 from app.telegram import auto_copy_handlers as handlers
+from app.telegram.translation import translate_method
 from app.telegram.states import AutoCopyStates
 from tests.test_telegram_auto_copy import (  # noqa: F401  (db is a fixture)
     FakeMessage,
@@ -38,6 +42,132 @@ def test_card_opens_criteria_screen(db):
     # A new category follows the common criteria: nothing to go back to.
     assert "загальні критерії" in text and f"ac:cm:{entry_id}" not in buttons
     assert all(len(data.encode()) <= 64 for data in buttons)
+
+
+def test_criteria_keyboard_is_localized_in_english_and_ukrainian(db):
+    add(db)
+    (entry_id,) = entries_ids(db)
+    _, kwargs = press(f"ac:cr:{entry_id}").message.last
+    keyboard = kwargs["reply_markup"]
+    method = SendMessage(chat_id=1, text="Criteria", reply_markup=keyboard)
+    english = translate_method(method, "en").reply_markup
+    ukrainian = translate_method(method, "uk").reply_markup
+
+    english_labels = [button.text for row in english.inline_keyboard for button in row]
+    ukrainian_labels = [button.text for row in ukrainian.inline_keyboard for button in row]
+    assert {
+        "Rating from: —",
+        "Rating up to: —",
+        "Reviews from: —",
+        "Reviews up to: —",
+        "⬜ Online sellers only",
+        "⬜ Auto-delivery only",
+        "⬜ Exclude rentals",
+    } <= set(english_labels)
+    assert not any(re.search(r"[А-Яа-яІіЇїЄєҐґ]", label) for label in english_labels)
+    assert {
+        "Рейтинг від: —",
+        "Рейтинг до: —",
+        "Відгуків від: —",
+        "Відгуків до: —",
+        "⬜ Лише продавці онлайн",
+        "⬜ Лише з автовидачею",
+        "⬜ Без оренди",
+    } <= set(ukrainian_labels)
+    assert callback_data(english) == callback_data(keyboard)
+
+    for code, expected in (
+        ("on", "✅ Online sellers only"),
+        ("ad", "✅ Auto-delivery only"),
+        ("rent", "✅ Exclude rentals"),
+    ):
+        _, toggled_kwargs = press(f"ac:ct:{entry_id}:{code}").message.last
+        toggled = translate_method(
+            SendMessage(chat_id=1, text="Criteria", reply_markup=toggled_kwargs["reply_markup"]),
+            "en",
+        ).reply_markup
+        toggled_labels = [button.text for row in toggled.inline_keyboard for button in row]
+        assert expected in toggled_labels
+
+
+def test_telegram_keyboard_builders_have_english_system_labels():
+    from types import SimpleNamespace
+
+    from app.telegram import keyboards
+
+    filters = SimpleNamespace(
+        model_dump=lambda: {
+            "min_rating": None,
+            "max_rating": None,
+            "min_reviews": None,
+            "max_reviews": None,
+            "min_price": None,
+            "max_price": None,
+            "online_only": False,
+            "auto_delivery_only": False,
+            "skip_rentals": False,
+        },
+        to_filter=lambda: SimpleNamespace(blocked=[]),
+    )
+    category = SimpleNamespace(
+        game=SimpleNamespace(name="Test game"),
+        name="Test category",
+    )
+    entry = SimpleNamespace(
+        id=1,
+        category=category,
+        enabled=True,
+        status="active",
+        skipped_count=0,
+        filters=filters,
+        sort_by="strongest",
+        own_filters=False,
+        own_sort=False,
+    )
+    pacing = SimpleNamespace(
+        daily_limit=10,
+        min_delay_seconds=1,
+        max_delay_seconds=2,
+        custom=True,
+    )
+    option = SimpleNamespace(id=1, name="Test category", queued=False)
+    game = SimpleNamespace(id=1, name="Test game")
+    match = SimpleNamespace(draft=SimpleNamespace(id=1))
+    markups = [
+        keyboards.main_menu(),
+        keyboards.original_matches_keyboard([match]),
+        keyboards.auto_copy_menu_keyboard(True),
+        keyboards.auto_copy_enable_confirm_keyboard(),
+        keyboards.auto_copy_categories_keyboard([SimpleNamespace(category=category, id=1)]),
+        keyboards.auto_copy_category_keyboard(entry, True, True),
+        keyboards.auto_copy_delete_confirm_keyboard(1),
+        keyboards.auto_copy_target_keyboard(1),
+        keyboards.auto_copy_preview_keyboard(1, 1, True),
+        keyboards.auto_copy_cancel_add_keyboard(),
+        keyboards.auto_copy_games_keyboard([game]),
+        keyboards.auto_copy_subcategories_keyboard([option]),
+        keyboards.auto_copy_new_target_keyboard(),
+        keyboards.auto_copy_add_confirm_keyboard(),
+        keyboards.auto_copy_back_keyboard(),
+        keyboards.auto_copy_criteria_keyboard(entry),
+        keyboards.auto_copy_criteria_value_keyboard(1, "rmin"),
+        keyboards.auto_copy_blocklist_keyboard(1, True),
+        keyboards.auto_copy_sort_keyboard(1, "strongest"),
+        keyboards.auto_copy_confirm_keyboard("🔁 Так, продовжити", "yes", "no"),
+        keyboards.auto_copy_multiplier_keyboard(1.0),
+        keyboards.auto_copy_multiplier_input_keyboard(),
+        keyboards.auto_copy_pacing_keyboard(pacing),
+        keyboards.auto_copy_pacing_input_keyboard(),
+    ]
+
+    for markup in markups:
+        translated = translate_method(
+            SendMessage(chat_id=1, text="Keyboard", reply_markup=markup),
+            "en",
+        ).reply_markup
+        rows = translated.inline_keyboard if hasattr(translated, "inline_keyboard") else translated.keyboard
+        labels = [button.text for row in rows for button in row]
+        assert not any(re.search(r"[А-Яа-яІіЇїЄєҐґ]", label) for label in labels), labels
 
 
 def test_set_number_criteria_by_typing(db):
@@ -116,6 +246,38 @@ def test_toggle_flags(db):
     press(f"ac:ct:{entry_id}:rent")
     assert filters_of(db, entry_id)["skip_rentals"] is True
     assert "Некоректна" in press(f"ac:ct:{entry_id}:zzz").message.last[0]
+
+
+def test_screenshot_auto_reply_label_is_absent_and_delivery_callback_is_stable(db):
+    add(db)
+    (entry_id,) = entries_ids(db)
+    _, kwargs = press(f"ac:cr:{entry_id}").message.last
+    keyboard = kwargs["reply_markup"]
+    buttons = {
+        button.text: button.callback_data
+        for row in keyboard.inline_keyboard
+        for button in row
+    }
+
+    screenshot_label = "Лише з автовідповіддю"
+    actual_label = "⬜ Лише з автовидачею"
+    callback_data = f"ac:ct:{entry_id}:ad"
+    assert not any(screenshot_label in label for label in buttons)
+    assert buttons[actual_label] == callback_data
+
+    english = translate_method(
+        SendMessage(chat_id=1, text="Criteria", reply_markup=keyboard),
+        "en",
+    ).reply_markup
+    english_buttons = {
+        button.text: button.callback_data
+        for row in english.inline_keyboard
+        for button in row
+    }
+    assert english_buttons["⬜ Auto-delivery only"] == callback_data
+
+    press(callback_data)
+    assert filters_of(db, entry_id)["auto_delivery_only"] is True
 
 
 def test_blocklist_adds_without_duplicates_and_clears(db):

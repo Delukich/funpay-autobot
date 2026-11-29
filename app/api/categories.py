@@ -145,7 +145,10 @@ def sync_categories(db: Session = Depends(get_db)):
         with funpay_client() as client:
             result = sync_funpay_categories(db, client)
     except CategorySyncError as exc:
-        logger.warning("FunPay category sync rejected: %s", exc.message)
+        logger.warning(
+            "FunPay category synchronization was rejected (HTTP %s).",
+            exc.status_code,
+        )
         raise
     except ServiceError:
         raise

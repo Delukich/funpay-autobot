@@ -23,12 +23,15 @@ from tests.test_telegram_auto_copy import (  # noqa: F401  (db is a fixture)
 
 
 def app_settings(db):
-    run(service.get_overview())  # creates the settings row
     with db.factory() as session:
         row = session.get(AppSettings, 1)
         return {
-            "multiplier": row.copy_price_multiplier,
-            "pacing": (row.publish_min_delay_seconds, row.publish_max_delay_seconds, row.publish_daily_limit),
+            "multiplier": row.copy_price_multiplier if row else None,
+            "pacing": (
+                row.publish_min_delay_seconds,
+                row.publish_max_delay_seconds,
+                row.publish_daily_limit,
+            ) if row else (None, None, None),
         }
 
 

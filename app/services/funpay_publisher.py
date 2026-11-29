@@ -38,6 +38,23 @@ class PublishError(ServiceError):
     status_code = 502
     retryable = False
 
+    def __init__(
+        self,
+        message: str,
+        status_code: int | None = None,
+        *,
+        log_detail: str | None = None,
+    ):
+        super().__init__(message, status_code)
+        self.log_detail = log_detail
+
+    def diagnostic_detail(self) -> str:
+        if self.log_detail:
+            return self.log_detail
+        if self.__cause__ is not None:
+            return str(self.__cause__)
+        return type(self).__name__
+
 
 class PermanentPublishError(PublishError):
     """Retrying will not help: invalid data, access denied, unknown state."""
@@ -427,23 +444,34 @@ def _describe_errors(form: OfferForm, errors: list[tuple[str, str]]) -> str:
 
 @contextmanager
 def funpay_errors() -> Iterator[None]:
-    """Turn FunPay/HTTP failures into PublishError with a readable message."""
+    """Keep the user message while attaching an English diagnostic for logs."""
 
     try:
         yield
     except FunPayTransientPageError as exc:
-        raise TransientPublishError(str(exc)) from exc
+        log_detail = exc.log_detail or f"FunPay returned a transient page ({type(exc).__name__})."
+        raise TransientPublishError(str(exc), log_detail=log_detail) from exc
     except FunPayPageError as exc:
-        raise PermanentPublishError(str(exc)) from exc
+        raise PermanentPublishError(
+            str(exc),
+            log_detail=f"FunPay error ({type(exc).__name__}).",
+        ) from exc
     except httpx.HTTPStatusError as exc:
         status_code = exc.response.status_code
         message = f"FunPay відповів HTTP {status_code}."
         if status_code >= 500 or status_code == 429:
-            raise TransientPublishError(message) from exc
-        raise PermanentPublishError(message) from exc
+            raise TransientPublishError(
+                message,
+                log_detail=f"FunPay returned HTTP {status_code}.",
+            ) from exc
+        raise PermanentPublishError(
+            message,
+            log_detail=f"FunPay returned HTTP {status_code}.",
+        ) from exc
     except httpx.TransportError as exc:
         raise TransientPublishError(
-            f"Немає зв'язку з FunPay: {type(exc).__name__}."
+            f"Немає зв'язку з FunPay: {type(exc).__name__}.",
+            log_detail=f"FunPay transport error ({type(exc).__name__}).",
         ) from exc
 
 
@@ -541,7 +569,8 @@ def _publish_offer(
         ) from exc
 
     if not result.done:
-        raise PermanentPublishError(describe_save_errors(form, result))
+        message = describe_save_errors(form, result)
+        raise PermanentPublishError(message, log_detail=message)
 
     try:
         offers_after = client.get_own_offers(request.node_id)

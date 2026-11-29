@@ -152,10 +152,10 @@ To start it from a desktop icon, right-click the file → **Send to → Desktop 
 Or start it by hand:
 
 ```powershell
-.venv\Scripts\python.exe -m uvicorn app.main:app --port 8000
+.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 ```
 
-- Open **http://localhost:8000** in the browser: this is the control panel.
+- Open **http://127.0.0.1:8000** in the browser: this is the control panel.
 - The Telegram bot starts **together with the server** (when the token and ID are filled in). Send the bot `/start`.
 - Do not close the PowerShell window while you need the app. Stop it with **Ctrl+C**.
 
@@ -182,7 +182,7 @@ The same is available in Telegram: the **"⚙️ Auto-copy"** button (categories
 - **Start:** double-click `Start FunPayAutoBot.bat`, or in a console
   ```powershell
   cd $HOME\funpay-autobot
-  .venv\Scripts\python.exe -m uvicorn app.main:app --port 8000
+  .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
   ```
 - **Auto-copy works only while the server is running.** If you turn the computer off or close the window, copying stops and continues after the next start.
 - **Updating the app** (when the author fixed something):

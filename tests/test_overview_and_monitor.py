@@ -202,7 +202,7 @@ def test_overview_api(client, published, monkeypatch):
     monkeypatch.setattr(deps, "FunPayClient", lambda key: FakeClient(offers=[]))
     monkeypatch.setattr(account_service, "_cache", None)
 
-    response = client.get("/api/overview?refresh=true")
+    response = client.post("/api/overview/refresh")
 
     assert response.status_code == 200, response.text
     body = response.json()
@@ -220,9 +220,90 @@ def test_overview_api(client, published, monkeypatch):
 
 def test_overview_without_key(client, monkeypatch):
     monkeypatch.setattr(deps.settings, "FUNPAY_GOLDEN_KEY", None)
+    monkeypatch.setattr(account_service, "_cache", None)
     response = client.get("/api/overview")
+    assert response.status_code == 200
+    assert response.json()["balances"] == []
+
+    response = client.post("/api/overview/refresh")
     assert response.status_code == 503
     assert "Ключ FunPay" in response.json()["detail"]
+
+
+def test_overview_get_does_not_refresh_or_notify(client, monkeypatch):
+    from app.api import overview as overview_api
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("ordinary overview GET must not refresh FunPay data")
+
+    monkeypatch.setattr(overview_api, "build_overview", unexpected)
+    monkeypatch.setattr(overview_api, "notify", unexpected)
+    monkeypatch.setattr(account_service, "_cache", None)
+
+    for path in ("/api/overview", "/api/overview?refresh=true"):
+        response = client.get(path)
+        assert response.status_code == 200, response.text
+        assert response.json()["cached"] is True
+        assert response.json()["balances"] == []
+        assert response.json()["updated_at"] is None
+
+
+def test_overview_refresh_post_syncs_orders_and_notifies(client, api_session_factory, monkeypatch):
+    from app.api import overview as overview_api
+
+    _use_client(monkeypatch, FakeClient())
+    notifications = []
+    monkeypatch.setattr(overview_api, "notify", notifications.append)
+    with api_session_factory() as db:
+        db.add(FunPayOrder(
+            order_id="DEF456",
+            status="closed",
+            url="https://funpay.com/orders/DEF456/",
+        ))
+        db.commit()
+
+    response = client.post("/api/overview/refresh")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["cached"] is False
+    assert any("Нове замовлення #ABC123" in message for message in notifications)
+
+
+def test_metadata_free_request_cannot_refresh_overview(client, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.api import overview as overview_api
+    from app.main import app
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("metadata-free POST must be rejected before refreshing")
+
+    monkeypatch.setattr(overview_api, "build_overview", unexpected)
+    no_metadata_client = TestClient(
+        app,
+        base_url="http://127.0.0.1:8000",
+        client=("127.0.0.1", 50000),
+    )
+
+    response = no_metadata_client.post("/api/overview/refresh")
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/overview",
+        "/api/settings/commission",
+        "/api/settings/funpay/status",
+        "/api/settings/market-category",
+        "/api/settings/market-filters",
+        "/api/settings/background",
+        "/api/auto-copy",
+        "/api/original-watch",
+    ],
+)
+def test_head_does_not_dispatch_get_routes(client, path):
+    response = client.head(path)
+    assert response.status_code == 405
 
 
 def test_background_status(client, monkeypatch):
@@ -316,7 +397,7 @@ def test_overview_retries_a_short_rate_limit(client, published, monkeypatch):
     fake = FlakyClient(429, failures=2, offers=[])
     _use_client(monkeypatch, fake)
 
-    response = client.get("/api/overview?refresh=true")
+    response = client.post("/api/overview/refresh")
 
     assert response.status_code == 200, response.text
     assert fake.attempts == 3
@@ -326,7 +407,7 @@ def test_overview_gives_up_when_the_rate_limit_lasts(client, published, monkeypa
     fake = FlakyClient(429, failures=99, offers=[])
     _use_client(monkeypatch, fake)
 
-    response = client.get("/api/overview?refresh=true")
+    response = client.post("/api/overview/refresh")
 
     assert response.status_code == 502 and "429" in response.json()["detail"]
     assert fake.attempts == 3  # first try + two retries
@@ -336,5 +417,5 @@ def test_overview_does_not_retry_other_errors(client, published, monkeypatch):
     fake = FlakyClient(500, failures=99, offers=[])
     _use_client(monkeypatch, fake)
 
-    assert client.get("/api/overview?refresh=true").status_code == 502
+    assert client.post("/api/overview/refresh").status_code == 502
     assert fake.attempts == 1

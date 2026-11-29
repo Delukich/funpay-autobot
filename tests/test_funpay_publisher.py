@@ -14,6 +14,7 @@ from app.integrations.funpay.offers import (
 )
 from app.services.funpay_publisher import (
     PermanentPublishError,
+    PublishError,
     PublishRequest,
     TransientPublishError,
     UncertainPublishError,
@@ -171,6 +172,42 @@ def test_funpay_cookie_consent_interstitial_is_transient():
     with pytest.raises(TransientPublishError):
         with funpay_errors():
             raise FunPayTransientPageError("Cookie consent page")
+
+
+@pytest.mark.parametrize(
+    ("error", "expected", "diagnostic"),
+    [
+        (
+            FunPayPageError("На сторінці FunPay немає форми лота."),
+            "На сторінці FunPay немає форми лота.",
+            "FunPay error (FunPayPageError).",
+        ),
+        (
+            httpx.HTTPStatusError(
+                "err",
+                request=httpx.Request("GET", "https://funpay.com"),
+                response=httpx.Response(502),
+            ),
+            "FunPay відповів HTTP 502.",
+            "FunPay returned HTTP 502.",
+        ),
+        (
+            httpx.ConnectTimeout("timeout"),
+            "Немає зв'язку з FunPay: ConnectTimeout.",
+            "FunPay transport error (ConnectTimeout).",
+        ),
+    ],
+)
+def test_localized_funpay_errors_keep_user_message_and_english_diagnostic(
+    error, expected, diagnostic
+):
+    with pytest.raises(PublishError) as wrapped:
+        with funpay_errors():
+            raise error
+
+    assert wrapped.value.message == expected
+    assert wrapped.value.diagnostic_detail() == diagnostic
+    assert wrapped.value.__cause__ is error
 
 
 def test_offer_linked_to_another_draft_is_not_reused():

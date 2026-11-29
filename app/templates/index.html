@@ -167,8 +167,9 @@
         : [emptyRow(7, "Замовлень ще не було.")]),
     );
 
-    document.getElementById("updated").textContent =
-      `Оновлено ${formatDate(data.updated_at)}${data.cached ? " (з кешу)" : ""}`;
+    document.getElementById("updated").textContent = data.updated_at
+      ? `Оновлено ${formatDate(data.updated_at)}${data.cached ? " (з кешу)" : ""}`
+      : t("Дані з FunPay ще не завантажувалися.");
   }
 
   // ---------- Find the original ----------
@@ -189,7 +190,10 @@
   async function load(refresh = false, attempt = 0) {
     setMessage(message, refresh ? "Завантажуємо з FunPay..." : "");
     try {
-      render(await requestJson(`/api/overview${refresh ? "?refresh=true" : ""}`));
+      const request = refresh
+        ? requestJson("/api/overview/refresh", { method: "POST" })
+        : requestJson("/api/overview");
+      render(await request);
       setMessage(message, "");
       document.getElementById("overview-empty").hidden = true;
       funpayPanels().forEach((panel) => { panel.hidden = false; });

@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import funpay_client
-from app.api.settings import get_or_create_settings
+from app.api.settings import get_or_create_settings, get_settings_readonly
 from app.core.config import settings
 from app.db.models import ListingDraft, Publication
 from app.db.session import get_db
@@ -97,7 +97,7 @@ def _item(publication: Publication, draft: ListingDraft) -> WatchedItem:
 
 
 def build_status(db: Session) -> WatchStatus:
-    app_settings = get_or_create_settings(db)
+    app_settings = get_settings_readonly(db)
     live = original_watch.watched(db).where(Publication.original_state == original_watch.GONE)
     gone = [_item(p, d) for p, d in db.execute(live.order_by(Publication.id.desc())).all()]
     replaced_rows = db.execute(

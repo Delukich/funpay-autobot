@@ -29,7 +29,8 @@ def run_monitor_once(golden_key: str) -> None:
             orders = sync_orders(db, parse_sales(sales_page), notify)
         except TransientPublishError as exc:
             # 429 / FunPay hiccup: nothing is lost, the next cycle tries again.
-            logger.warning("Monitor skipped this cycle: %s", exc.message)
+            detail = exc.diagnostic_detail()
+            logger.warning("Monitor skipped this cycle after a FunPay request failure: %s", detail)
             return
 
     logger.info(

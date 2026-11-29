@@ -18,14 +18,60 @@ Verified on real pages (2026-10-31):
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
+from urllib.parse import urlsplit, urlunsplit
 
 
 class FunPayPageError(Exception):
     """The page does not contain the expected FunPay markup."""
 
 
+def validate_offer_action(action: str) -> str:
+    """Return a canonical trusted FunPay offer-save URL or reject it."""
+
+    if (
+        not action
+        or action != action.strip()
+        or "\\" in action
+        or "#" in action
+        or "?" in action
+    ):
+        raise FunPayPageError("Недійсна адреса форми лота FunPay.")
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in action):
+        raise FunPayPageError("Недійсна адреса форми лота FunPay.")
+
+    try:
+        parsed = urlsplit(action)
+        port = parsed.port
+    except ValueError as exc:
+        raise FunPayPageError("Недійсна адреса форми лота FunPay.") from exc
+
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname is None
+        or parsed.hostname.casefold() != "funpay.com"
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+        or parsed.netloc.casefold() not in {"funpay.com", "funpay.com:443"}
+        or parsed.path
+        not in {
+            "/lots/offerSave",
+            "/en/lots/offerSave",
+            "/ru/lots/offerSave",
+            "/uk/lots/offerSave",
+        }
+    ):
+        raise FunPayPageError("Недійсна адреса форми лота FunPay.")
+
+    return urlunsplit(("https", "funpay.com", parsed.path, parsed.query, ""))
+
+
 class FunPayTransientPageError(FunPayPageError):
     """FunPay temporarily returned an interstitial instead of the requested page."""
+
+    def __init__(self, message: str, *, log_detail: str | None = None):
+        super().__init__(message)
+        self.log_detail = log_detail
 
 
 # Fields FunPay shows on every offer form; the rest is category-specific.
@@ -161,9 +207,11 @@ class _OfferFormParser(HTMLParser):
 
         if tag == "form" and not self._done:
             action = attrs.get("action") or ""
-            if action.rstrip("/").endswith("/lots/offerSave"):
-                self._in_form = True
-                self.action = action
+            try:
+                self.action = validate_offer_action(action)
+            except FunPayPageError:
+                return
+            self._in_form = True
             return
 
         if not self._in_form:
@@ -302,7 +350,8 @@ def parse_offer_form(html: str) -> OfferForm:
         )):
             raise FunPayTransientPageError(
                 "FunPay замість форми показав сторінку згоди на cookie. "
-                "Перевір сесію у браузері; спробу буде відкладено."
+                "Перевір сесію у браузері; спробу буде відкладено.",
+                log_detail="FunPay returned a cookie consent page instead of the offer form.",
             )
         if "Доступ заборонено" in html or "Доступ запрещен" in html:
             raise FunPayPageError(

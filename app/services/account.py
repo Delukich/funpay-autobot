@@ -3,7 +3,7 @@
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -135,6 +135,36 @@ class Overview:
 
 
 _cache: tuple[float, "Overview"] | None = None
+
+
+def read_overview_snapshot(db: Session) -> Overview:
+    """Return cached or database-backed overview data without external calls or writes."""
+
+    if _cache is not None:
+        return replace(
+            _cache[1],
+            offers=offer_counts(db),
+            queue=queue_counts(db),
+            cached=True,
+        )
+
+    orders = list(db.scalars(select(FunPayOrder).order_by(FunPayOrder.sale_date.desc().nulls_last())))
+    series, window_sum, categories = sales_summary(orders, date.today())
+    return Overview(
+        balances=[],
+        profile=SellerProfile(rating=None, reviews=0, registered=None),
+        offers=offer_counts(db),
+        queue=queue_counts(db),
+        sales_count=len(orders),
+        sales_paid=sum(order.status == "paid" for order in orders),
+        sales_currency=next((order.currency for order in orders if order.currency), None),
+        series=series,
+        window_sum=window_sum,
+        categories=categories,
+        recent=orders[:10],
+        updated_at=0.0,
+        cached=True,
+    )
 
 
 def offer_counts(db: Session) -> dict[str, int]:

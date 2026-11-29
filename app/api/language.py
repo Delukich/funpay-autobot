@@ -25,5 +25,11 @@ def set_language(data: LanguageUpdate, response: Response, db: Session = Depends
         response.status_code = 422
         return {"detail": "Unsupported language."}
     save_language(db, code)
-    response.set_cookie(LANGUAGE_COOKIE, code, max_age=ONE_YEAR, samesite="lax")
+    response.set_cookie(
+        LANGUAGE_COOKIE,
+        code,
+        max_age=ONE_YEAR,
+        httponly=True,
+        samesite="lax",
+    )
     return {"language": code}

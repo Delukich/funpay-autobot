@@ -1,6 +1,8 @@
+import logging
 from decimal import Decimal
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.core.errors import ServiceError
@@ -61,6 +63,50 @@ def test_with_the_option_the_copy_goes_on_without_photos(monkeypatch):
 def test_a_rate_limit_still_waits_even_with_the_option(monkeypatch):
     with pytest.raises(ServiceError, match="429"):
         run_copy(monkeypatch, True, RuntimeError("FunPay відповів HTTP 429 на завантаження фото 1 з 1."))
+
+
+@pytest.mark.parametrize(
+    ("upload_error", "diagnostic", "localized_message"),
+    [
+        (
+            httpx.HTTPStatusError(
+                "server error",
+                request=httpx.Request("POST", "https://funpay.com/file/addOfferImage"),
+                response=httpx.Response(503),
+            ),
+            "FunPay returned HTTP 503 during image transfer.",
+            "FunPay відповів HTTP 503.",
+        ),
+        (
+            httpx.ConnectTimeout("network request details"),
+            "FunPay image transfer transport error (ConnectTimeout).",
+            "немає зв'язку з FunPay (ConnectTimeout).",
+        ),
+    ],
+)
+def test_photo_transfer_errors_log_in_english_and_stay_localized(
+    monkeypatch, caplog, upload_error, diagnostic, localized_message
+):
+    monkeypatch.setattr(competitor_copy, "photo_quota_left", lambda: 0)
+
+    with caplog.at_level(logging.WARNING, logger="app.services.competitor_copy"):
+        with pytest.raises(ServiceError, match="reached the save step"):
+            run_copy(monkeypatch, True, upload_error)
+
+    log_message = next(
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "app.services.competitor_copy"
+    )
+    assert log_message == (
+        "Offer 1 is copied without photos: "
+        f"Competitor image transfer failed: {diagnostic}"
+    )
+    assert not any("\u0400" <= char <= "\u052f" for char in log_message)
+
+    with pytest.raises(ServiceError) as error:
+        run_copy(monkeypatch, False, upload_error)
+    assert localized_message in str(error.value)
 
 
 def test_the_option_is_saved_through_the_api(client):

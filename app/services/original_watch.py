@@ -274,6 +274,7 @@ class WatchResult:
     unknown: int = 0
     rate_limited: bool = False
     anomaly: bool = False
+    anomaly_gone: int = 0
     notes: list[str] = field(default_factory=list)
 
 
@@ -604,6 +605,7 @@ def _run_pass(
     gone_now = sum(1 for _, _, state in outcomes if state == GONE)
     if gone_now >= MASS_GONE_MIN and gone_now / len(outcomes) >= MASS_GONE_SHARE:
         result.anomaly = True
+        result.anomaly_gone = gone_now
         result.notes.append(
             f"{gone_now} з {len(outcomes)} оригіналів «зникли» одночасно — схоже на збій FunPay, нічого не змінено"
         )

@@ -161,7 +161,7 @@
     details.hidden = true;
 
     try {
-      const data = await requestJson("/api/settings/funpay/status");
+      const data = await requestJson("/api/settings/funpay/status", { method: "POST" });
 
       if (data.authenticated) {
         setBadge("Підключено", "success");

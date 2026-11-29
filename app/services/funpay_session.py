@@ -82,7 +82,7 @@ def ensure(client: FunPayClient, notify: Callable[[str], None] | None = None) ->
         return False
     record(authenticated)
     if not authenticated:
-        logger.warning(MESSAGE)
+        logger.warning("FunPay session appears unauthenticated after repeated checks.")
         with _lock:
             first = not _alerted
             _alerted = True

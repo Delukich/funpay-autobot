@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -328,6 +329,62 @@ def test_funpay_failure_does_not_skip_the_offer(env):
     entry = env.entry(a)
     assert not entry.skipped_offer_ids and entry.next_try_at is not None
     assert entry.status == "active"
+
+
+def test_cookie_consent_error_uses_english_logs_and_keeps_user_message(env, caplog):
+    from app.core.i18n import has_cyrillic
+    from app.integrations.funpay.offers import (
+        FunPayTransientPageError,
+        parse_offer_form,
+    )
+    from app.jobs.auto_copy import _log_outcome
+    from app.services.funpay_publisher import TransientPublishError, funpay_errors
+
+    with pytest.raises(FunPayTransientPageError) as cookie_error:
+        parse_offer_form(
+            "<html><body>Cookies are required for the site to work.</body></html>"
+        )
+    user_message = str(cookie_error.value)
+
+    with pytest.raises(TransientPublishError) as publish_error:
+        with funpay_errors():
+            raise cookie_error.value
+    assert publish_error.value.message == user_message
+    assert publish_error.value.__cause__ is cookie_error.value
+
+    category_id = env.catalog["active"]
+    env.behaviour[1] = (cookie_error.value, False)
+    with caplog.at_level(logging.WARNING, logger="app.services.auto_copy"):
+        outcome = env.tick()
+
+    service_log = next(
+        record.getMessage() for record in caplog.records
+        if record.name == "app.services.auto_copy"
+        and "deferred after FunPay error" in record.getMessage()
+    )
+    assert service_log == (
+        f"Auto-copy category {category_id} deferred after FunPay error on offer 1: "
+        "FunPay returned a cookie consent page instead of the offer form."
+    )
+    assert env.entry(category_id).last_error == user_message
+    assert has_cyrillic(user_message)
+    assert outcome == (
+        f"category {category_id}: FunPay unavailable "
+        "(FunPay returned a cookie consent page instead of the offer form.)"
+    )
+    assert not has_cyrillic(service_log + outcome)
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="app.jobs.auto_copy"):
+        _log_outcome(outcome)
+    job_summary = next(
+        record.getMessage() for record in caplog.records
+        if record.name == "app.jobs.auto_copy"
+    )
+    assert job_summary == (
+        f"Auto-copy: category {category_id}: FunPay unavailable "
+        "(FunPay returned a cookie consent page instead of the offer form.)"
+    )
 
 
 def test_api_criteria_default_from_market_and_editable(client, catalog):

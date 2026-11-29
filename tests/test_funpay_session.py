@@ -67,6 +67,56 @@ def test_status_endpoint(client):
     assert data["ok"] is False and "golden_key" in data["message"]
 
 
+def test_funpay_status_get_does_not_check_authenticated_client(client, monkeypatch):
+    from app.api import settings as settings_api
+
+    monkeypatch.setattr(settings_api.settings, "FUNPAY_GOLDEN_KEY", "test-key")
+
+    class UnexpectedClient:
+        def __init__(self, *args, **kwargs):
+            pytest.fail("GET status must not create an authenticated FunPay client")
+
+    monkeypatch.setattr(settings_api, "FunPayClient", UnexpectedClient)
+
+    response = client.get("/api/settings/funpay/status")
+
+    assert response.status_code == 200
+    assert response.json()["configured"] is True
+    assert response.json()["authenticated"] is None
+
+
+def test_funpay_status_post_checks_session_when_explicitly_requested(client, monkeypatch):
+    from app.api import settings as settings_api
+
+    monkeypatch.setattr(settings_api.settings, "FUNPAY_GOLDEN_KEY", "test-key")
+
+    class FakeFunPayClient:
+        def __init__(self, key):
+            assert key == "test-key"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get_account_info(self):
+            return SimpleNamespace(authenticated=True, user_id=123, locale="uk")
+
+    monkeypatch.setattr(settings_api, "FunPayClient", FakeFunPayClient)
+
+    response = client.post("/api/settings/funpay/status")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "configured": True,
+        "authenticated": True,
+        "user_id": 123,
+        "locale": "uk",
+        "message": "З'єднання з FunPay успішне.",
+    }
+
+
 def test_monitor_does_nothing_with_a_logged_out_session(monkeypatch):
     called = []
 

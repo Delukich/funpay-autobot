@@ -86,7 +86,15 @@ def client(api_session_factory):
 
     # Without a `with` block the lifespan (publication worker) is not run,
     # so nothing touches the real database.
-    yield TestClient(app)
+    yield TestClient(
+        app,
+        base_url="http://127.0.0.1:8000",
+        headers={
+            "Origin": "http://127.0.0.1:8000",
+            "Sec-Fetch-Site": "same-origin",
+        },
+        client=("127.0.0.1", 50000),
+    )
 
     app.dependency_overrides.clear()
 

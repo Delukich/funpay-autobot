@@ -6,6 +6,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
 
+from app.core.i18n import translate
 from app.telegram import handlers
 from app.telegram.states import OriginalsStates
 
@@ -73,8 +74,54 @@ def test_successful_search_clears_state(monkeypatch):
         assert await state.get_state() is None
         assert len(message.answers) == 2
         assert message.answers[-1][1].get("reply_markup") is not None
+        translated = translate(message.answers[-1][0], "en")
+        assert translated.startswith("Matches found:")
+        assert "Original ID: 456" in translated
 
     asyncio.run(run())
+
+
+def test_original_details_translation_includes_seller_profile(monkeypatch):
+    class FakeCallbackMessage:
+        def __init__(self):
+            self.answers = []
+
+        async def answer(self, text, **kwargs):
+            self.answers.append((text, kwargs))
+
+    class FakeCallback:
+        def __init__(self):
+            self.data = "orig:123"
+            self.message = FakeCallbackMessage()
+
+        async def answer(self):
+            pass
+
+    async def get_details(draft_id):
+        return {
+            "title": "Test listing",
+            "available": True,
+            "seller": "Seller",
+            "seller_url": "https://example.test/profile",
+            "price": "10",
+            "currency": "USD",
+            "amount": 1,
+            "auto_delivery": True,
+            "params": {},
+            "short_description": "",
+            "description": "",
+            "url": "https://example.test/listing",
+            "images": [],
+        }
+
+    monkeypatch.setattr(handlers, "get_original_details_for_draft", get_details)
+    callback = FakeCallback()
+
+    asyncio.run(handlers.original_details_handler(callback))
+
+    translated = translate(callback.message.answers[0][0], "en")
+    assert "Seller: Seller - <a href=\"https://example.test/profile\">Profile</a>" in translated
+    assert "Status: Available" in translated
 
 
 def test_empty_message_keeps_search_state():

@@ -12,11 +12,26 @@ from app.core.config import settings
 from app.db.session import SessionLocal
 from app.integrations.funpay.client import FunPayClient
 from app.jobs.guard import CycleGuard
+from app.services import publish_pacing
 from app.services.auto_copy import run_auto_copy_once
 
 logger = logging.getLogger(__name__)
 
 _last_kind: str | None = None
+
+
+def _english_outcome(outcome: str) -> str:
+    prefix = "waiting: "
+    if outcome.startswith(prefix):
+        reason = outcome[len(prefix):]
+        english_reason = publish_pacing.english_blocking_reason(reason)
+        if english_reason is not None:
+            return f"waiting: {english_reason}"
+    return outcome
+
+
+def _log_outcome(outcome: str) -> None:
+    logger.info("Auto-copy: %s", _english_outcome(outcome))
 
 
 def run_once(golden_key: str) -> str:
@@ -49,7 +64,7 @@ async def auto_copy_loop() -> None:
                 outcome = await guard.run(run_once, settings.FUNPAY_GOLDEN_KEY)
                 kind = re.sub(r"\d+", "N", outcome) if outcome is not None else None
                 if kind is not None and kind != _last_kind:
-                    logger.info("Auto-copy: %s", outcome)
+                    _log_outcome(outcome)
                     _last_kind = kind
             elif guard.busy:
                 guard._report()

@@ -9,6 +9,7 @@ import pytest
 from app.integrations.funpay.client import FunPayClient
 from app.integrations.funpay.offers import (
     FunPayPageError,
+    OfferForm,
     OfferSaveResult,
     parse_offer_form,
     parse_own_offers,
@@ -62,6 +63,64 @@ def test_parse_offer_form_fields():
     assert form.get("fields[desc][ru]").kind == "textarea"
     assert form.get("active").checked is True
     assert form.get("auto_delivery").checked is False
+
+
+def test_parse_offer_form_normalizes_trusted_action():
+    html = (
+        '<form action="HTTPS://FUNPAY.COM:443/uk/lots/offerSave">'
+        '<input type="hidden" name="csrf_token" value="test-csrf">'
+        "</form>"
+    )
+
+    assert parse_offer_form(html).action == "https://funpay.com/uk/lots/offerSave"
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "https://attacker.example/uk/lots/offerSave",
+        "http://funpay.com/uk/lots/offerSave",
+        "//attacker.example/uk/lots/offerSave",
+        "https://user:password@funpay.com/uk/lots/offerSave",
+        "https://funpay.com:444/uk/lots/offerSave",
+        "https://funpay.com/other/lots/offerSave",
+        "https://funpay.com:invalid/uk/lots/offerSave",
+        "https://funpay.com/uk/lots/offerSave/",
+        "https://funpay.com/uk/lots/offerSave#fragment",
+        "https://funpay.com/uk/lots/offerSave#",
+        "https://funpay.com/uk/lots/offerSave?source=listing",
+        "https://funpay.com/uk/lots/offerSave?",
+    ],
+)
+def test_parse_offer_form_rejects_untrusted_action(action):
+    html = (
+        f'<form action="{action}">'
+        '<input type="hidden" name="csrf_token" value="test-csrf">'
+        "</form>"
+    )
+
+    with pytest.raises(FunPayPageError):
+        parse_offer_form(html)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "https://funpay.com/uk%2Flots/offerSave",
+        "https://funpay.com/uk/lots%2FofferSave",
+        "https://funpay.com/uk/lots/%2e/offerSave",
+        "https://funpay.com/uk/lots/offer%53ave",
+    ],
+)
+def test_parse_offer_form_rejects_encoded_path_variants(action):
+    html = (
+        f'<form action="{action}">'
+        '<input type="hidden" name="csrf_token" value="test-csrf">'
+        "</form>"
+    )
+
+    with pytest.raises(FunPayPageError):
+        parse_offer_form(html)
 
 
 def test_post_data_applies_values_and_checkboxes():
@@ -182,6 +241,62 @@ def test_client_rejects_non_json_save_response():
         form = client.get_offer_form(44)
         with pytest.raises(FunPayPageError):
             client.save_offer(form, {}, node_id=44)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "https://attacker.example/uk/lots/offerSave",
+        "http://funpay.com/uk/lots/offerSave",
+        "//attacker.example/uk/lots/offerSave",
+        "https://user:password@funpay.com/uk/lots/offerSave",
+        "https://funpay.com:444/uk/lots/offerSave",
+        "https://funpay.com/other/lots/offerSave",
+        "https://funpay.com:invalid/uk/lots/offerSave",
+        "https://funpay.com/uk/lots/offerSave/",
+        "https://funpay.com/uk/lots/offerSave#fragment",
+        "https://funpay.com/uk/lots/offerSave#",
+        "https://funpay.com/uk/lots/offerSave?source=listing",
+        "https://funpay.com/uk/lots/offerSave?",
+        "https://funpay.com/uk%2Flots/offerSave",
+        "https://funpay.com/uk/lots%2FofferSave",
+        "https://funpay.com/uk/lots/%2e/offerSave",
+        "https://funpay.com/uk/lots/offer%53ave",
+    ],
+)
+def test_client_does_not_post_to_rejected_offer_action(action):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"done": True})
+
+    form = OfferForm(action=action, hidden={"csrf_token": "test-csrf"}, fields=[])
+    with FunPayClient("test-key", transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(FunPayPageError):
+            client.save_offer(form, {}, node_id=44)
+
+    assert requests == []
+
+
+def test_client_does_not_follow_offer_save_redirect_to_external_host():
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(
+            302,
+            headers={"Location": "https://attacker.example/collect"},
+        )
+
+    with FunPayClient("test-key", transport=httpx.MockTransport(handler)) as client:
+        form = parse_offer_form(FORM_44)
+        with pytest.raises(httpx.HTTPStatusError):
+            client.save_offer(form, {}, node_id=44)
+
+    assert len(requests) == 1
+    assert requests[0].url.host == "funpay.com"
+    assert "golden_key=test-key" in requests[0].headers["cookie"]
 
 
 def test_a_page_without_a_form_tells_why():

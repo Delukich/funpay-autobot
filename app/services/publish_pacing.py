@@ -12,6 +12,7 @@
 """
 
 import random
+import re
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -145,6 +146,30 @@ def blocking_reason(db: Session) -> str | None:
         return (
             f"Антиспам-пауза: наступну публікацію можна зробити через {int(wait) + 1} с."
         )
+    return None
+
+
+def english_blocking_reason(reason: str) -> str | None:
+    """Return an English diagnostic summary for a known pacing reason."""
+    match = re.fullmatch(
+        r"Антиспам-пауза: наступну публікацію можна зробити через (\d+) с\.",
+        reason,
+    )
+    if match:
+        return f"Anti-spam cooldown: next publication is available in {match.group(1)} s."
+
+    match = re.fullmatch(
+        r"Досягнуто ліміт (\d+) публікацій за 24 години "
+        r"\(захист від блокування FunPay\)\. Змінити його можна на сторінці "
+        r"«Автокопіювання» → «Пауза і ліміт»\.",
+        reason,
+    )
+    if match:
+        return (
+            f"Daily publication limit of {match.group(1)} per 24 hours reached "
+            "(FunPay rate-limit protection). Change it in Auto-copy > Pause and limit."
+        )
+
     return None
 
 

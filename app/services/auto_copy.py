@@ -117,11 +117,11 @@ def _is_rate_limited(message: str | None) -> bool:
     return "429" in (message or "")
 
 
-def _pause_funpay(message: str) -> str:
+def _pause_funpay(diagnostic_detail: str) -> str:
     global _funpay_paused_until
     pause = _rate_limit_backoff.next_pause()
     _funpay_paused_until = _now() + pause
-    logger.warning("Auto-copy paused for %s: FunPay rate limit (%s).", pause, message)
+    logger.warning("Auto-copy paused for %s: %s", pause, diagnostic_detail)
     return "FunPay rate limit (HTTP 429): auto-copy paused"
 
 
@@ -299,7 +299,7 @@ def _finish(entry: AutoCopyCategory, status: str, message: str | None) -> None:
     entry.last_error = message
     if status == AUTO_COPY_ERROR:
         entry.next_try_at = _now() + ERROR_AUTO_RETRY
-    logger.info("Auto-copy category %s -> %s. %s", entry.category_id, status, message or "")
+    logger.info("Auto-copy category %s status changed to %s.", entry.category_id, status)
 
 
 def candidate_pool(db: Session, client: FunPayClient, entry: AutoCopyCategory, app: AppSettings):
@@ -353,10 +353,13 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
         entry.last_error = exc.message
         if _is_rate_limited(exc.message):
             db.commit()
-            return _pause_funpay(exc.message)
+            return _pause_funpay("FunPay rate-limit response (HTTP 429).")
         entry.next_try_at = _now() + FUNPAY_RETRY
         db.commit()
-        return f"category {entry.category_id}: FunPay unavailable ({exc.message[:120]})"
+        return (
+            f"category {entry.category_id}: FunPay unavailable "
+            f"({exc.diagnostic_detail()[:120]})"
+        )
 
     if not pool:
         _finish(entry, AUTO_COPY_EXHAUSTED, "Немає нових лотів конкурентів, які підходять під фільтр.")
@@ -381,14 +384,17 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
                 "Auto-copy category %s deferred after FunPay error on offer %s: %s",
                 entry.category_id,
                 offer.offer_id,
-                exc.message,
+                exc.diagnostic_detail(),
             )
             if _is_rate_limited(exc.message):
                 db.commit()
-                return _pause_funpay(exc.message)
+                return _pause_funpay("FunPay rate-limit response (HTTP 429).")
             entry.next_try_at = _now() + FUNPAY_RETRY
             db.commit()
-            return f"category {entry.category_id}: FunPay unavailable ({exc.message[:120]})"
+            return (
+                f"category {entry.category_id}: FunPay unavailable "
+                f"({exc.diagnostic_detail()[:120]})"
+            )
         except PhotoQuotaPause as exc:
             db.rollback()
             entry.next_try_at = _now() + PHOTO_QUOTA_RETRY
@@ -406,7 +412,7 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
             if not saved and _is_rate_limited(message):
                 entry.last_error = message[:2000]
                 db.commit()
-                return _pause_funpay(message)
+                return _pause_funpay("FunPay rate-limit response (HTTP 429).")
             if message.startswith(UNCERTAIN_PUBLISH_MARKER):
                 _finish(entry, AUTO_COPY_ERROR, f"Лот #{offer.offer_id}: {message}"[:2000])
                 entry.next_try_at = _now() + UNCERTAIN_RECHECK
@@ -419,12 +425,17 @@ def _work_on(db: Session, client: FunPayClient, entry: AutoCopyCategory,
             if saved and is_field_error(message):
                 # FunPay rejected a field (text too long, wrong value...): this
                 # offer's problem, not the category's limit.
+                detail = (
+                    exc.diagnostic_detail()
+                    if isinstance(exc, PublishError)
+                    else f"{type(exc).__name__} (HTTP {exc.status_code})"
+                )
                 logger.warning(
                     "Auto-copy category %s: FunPay rejected source offer %s; "
                     "skipping it without inventing a value: %s",
                     entry.category_id,
                     offer.offer_id,
-                    message,
+                    detail,
                 )
                 learned = learn_required_fields(entry.category_id, message)
                 stop = _skip(entry, offer.offer_id, f"FunPay відхилив поле: {message}", streak=not learned)
@@ -533,8 +544,12 @@ def recover_errors(db: Session) -> None:
                        f"Причина: {(entry.last_error or '—')[:300]}")
             continue
         _error_retries[entry.category_id] = retries + 1
-        logger.info("Auto-copy: category %s restarts by itself (try %s of %s) after: %s",
-                    entry.category_id, retries + 1, ERROR_AUTO_RETRIES, entry.last_error)
+        logger.info(
+            "Auto-copy: restarting category %s (attempt %s of %s) after a previous error.",
+            entry.category_id,
+            retries + 1,
+            ERROR_AUTO_RETRIES,
+        )
         entry.status = AUTO_COPY_ACTIVE
         entry.next_try_at = None
         entry.save_failures = 0

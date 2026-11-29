@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.core.config import settings
+from app.core.i18n import translate
 from app.services.ai_errors import (
     AITextError,
     cool_down,
@@ -125,7 +126,7 @@ def generate(name: str, prompt: str, deadline: float | None, validate):
                     if not message.startswith(model):
                         message = f"{model}: {message}"
                     errors.append(message)
-                    logger.warning("%s: %s", name, message)
+                    logger.warning("%s: %s", name, translate(message, "en"))
                     break
                 except httpx.HTTPError as exc:
                     errors.append(f"{model}: мережа ({type(exc).__name__})")

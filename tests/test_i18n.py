@@ -222,6 +222,19 @@ def test_bot_texts_and_buttons_are_translated():
     assert result.input_field_placeholder == "Choose a function"
 
 
+def test_generated_auto_copy_price_screen_is_fully_english():
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from app.telegram.auto_copy_handlers import multiplier_text
+
+    overview = SimpleNamespace(price_multiplier=Decimal("1"), currency="USD")
+    translated = translate(multiplier_text(overview), "en")
+
+    assert "Now: <b>×1</b> (same as the competitor)" in translated
+    assert not CYRILLIC.search(translated)
+
+
 def test_menu_buttons_are_recognised_in_every_language():
     assert variants("⚙️ Автокопіювання") == {"⚙️ Автокопіювання", "⚙️ Auto-copy"}
 

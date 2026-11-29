@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import funpay_client
 from app.api.market import OfferFilterRead
 from app.api.schemas import SubcategoryResponse, serialize_subcategory
-from app.api.settings import get_or_create_settings
+from app.api.settings import get_or_create_settings, get_settings_readonly
 from app.core.config import settings
 from app.db.models import AutoCopyCategory
 from app.db.models.auto_copy import AUTO_COPY_ACTIVE, AUTO_COPY_DONE, AUTO_COPY_ERROR
@@ -232,7 +232,7 @@ def wait_state(db: Session, entry: AutoCopyCategory, app_settings) -> tuple[str 
 
 
 def _serialize(db: Session, entry: AutoCopyCategory) -> AutoCopyCategoryRead:
-    app_settings = get_or_create_settings(db)
+    app_settings = get_settings_readonly(db)
     wait_kind, wait_until = wait_state(db, entry, app_settings)
     return AutoCopyCategoryRead(
         id=entry.id,
@@ -258,7 +258,7 @@ def _serialize(db: Session, entry: AutoCopyCategory) -> AutoCopyCategoryRead:
 
 
 def _common(db: Session) -> CommonCriteriaRead:
-    app_settings = get_or_create_settings(db)
+    app_settings = get_settings_readonly(db)
     # JSON "null" and SQL NULL both mean "no own criteria".
     following = sum(1 for filters in db.scalars(select(AutoCopyCategory.filters)) if filters is None)
     return CommonCriteriaRead(
@@ -292,7 +292,7 @@ def _get_entry(db: Session, entry_id: int) -> AutoCopyCategory:
 
 @router.get("", response_model=AutoCopyRead)
 def get_auto_copy(db: Session = Depends(get_db)):
-    app_settings = get_or_create_settings(db)
+    app_settings = get_settings_readonly(db)
     current = publish_pacing.limits(db)
     return AutoCopyRead(
         enabled=app_settings.auto_copy_enabled,
@@ -418,6 +418,7 @@ def add_category(data: CategoryCreate, db: Session = Depends(get_db)):
         filters=data.filters.model_dump(mode="json") if data.filters is not None else None,
         sort_by=data.sort_by,
     ))
+    get_or_create_settings(db)
     db.commit()
     return get_auto_copy(db)
 
@@ -457,6 +458,7 @@ def update_category(entry_id: int, data: CategoryUpdate, db: Session = Depends(g
             entries[index], entries[other] = entries[other], entries[index]
             for position, item in enumerate(entries, start=1):
                 item.position = position
+    get_or_create_settings(db)
     db.commit()
     return get_auto_copy(db)
 
@@ -464,6 +466,7 @@ def update_category(entry_id: int, data: CategoryUpdate, db: Session = Depends(g
 @router.delete("/categories/{entry_id}", response_model=AutoCopyRead)
 def delete_category(entry_id: int, db: Session = Depends(get_db)):
     db.delete(_get_entry(db, entry_id))
+    get_or_create_settings(db)
     db.commit()
     return get_auto_copy(db)
 
@@ -476,7 +479,7 @@ def preview_category(
 ):
     """Which competitor offers would be copied next, in order (reads FunPay)."""
     entry = _get_entry(db, entry_id)
-    app_settings = get_or_create_settings(db)
+    app_settings = get_settings_readonly(db)
     filters = entry_filter(entry, app_settings)
     sort = entry_sort(entry, app_settings)
     try:
@@ -492,7 +495,7 @@ def preview_category(
             "Auto-copy preview failed for category %s (%s): %s",
             entry.category_id,
             type(exc).__name__,
-            exc.message,
+            exc.diagnostic_detail(),
         )
         raise
     copied = already_copied(db, entry.category_id)

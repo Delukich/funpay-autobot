@@ -16,6 +16,30 @@ logger = logging.getLogger(__name__)
 _backoff = RateLimitBackoff()
 
 
+def _log_result(result: original_watch.WatchResult) -> None:
+    if result.anomaly:
+        summary = (
+            f"; possible FunPay outage: {result.anomaly_gone} of {result.checked} "
+            "original listings appeared unavailable; no state was changed"
+        )
+    elif result.rate_limited:
+        summary = "; FunPay returned HTTP 429, so monitoring was paused"
+    elif result.notes:
+        summary = f"; {len(result.notes)} diagnostic note(s) recorded"
+    else:
+        summary = ""
+
+    logger.info(
+        "Original listing monitoring: checked %s, alive %s, suspect %s, gone %s, replaced %s%s.",
+        result.checked,
+        result.alive,
+        result.suspect,
+        result.gone,
+        result.replaced,
+        summary,
+    )
+
+
 def _mode() -> str:
     with SessionLocal() as db:
         return original_watch.get_mode(db)
@@ -49,11 +73,7 @@ async def original_watch_loop() -> None:
                 if result.checked and not noteworthy:
                     logger.debug("Original watch: checked %s, all alive.", result.checked)
                 elif result.checked or result.notes:
-                    logger.info(
-                        "Original watch: checked %s, alive %s, suspect %s, gone %s, replaced %s%s",
-                        result.checked, result.alive, result.suspect, result.gone, result.replaced,
-                        f" ({'; '.join(result.notes)})" if result.notes else "",
-                    )
+                    _log_result(result)
                 if result.rate_limited:
                     pause = _backoff.next_pause().total_seconds()
                 elif result.checked >= batch_size:

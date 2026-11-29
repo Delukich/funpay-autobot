@@ -11,6 +11,7 @@ are skipped. Default: groq,gemini,openrouter,ollama
 import logging
 
 from app.core.config import settings
+from app.core.i18n import translate
 from app.services import ai_prompts, gemini, local_llm, openai_compat
 from app.services.ai_errors import AITextError
 
@@ -59,7 +60,7 @@ def _generate(prompt: str, schema: dict, validate, deadline: float | None):
         try:
             return _call(name, prompt, schema, deadline, validate)
         except AITextError as exc:
-            logger.warning("AI provider %s failed: %s", name, exc)
+            logger.warning("AI provider %s failed: %s", name, translate(str(exc), "en"))
             errors.append(f"{name} — {exc}")
     if not errors:
         raise AITextError(

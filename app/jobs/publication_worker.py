@@ -152,7 +152,10 @@ def process_due_publications(
             finally:
                 db.close()
             if reason:
-                logger.debug("Publication worker waits: %s", reason)
+                logger.debug(
+                    "Publication worker is waiting: %s.",
+                    publish_pacing.english_blocking_reason(reason),
+                )
                 return 0
             # After one offer the random pause applies, so take one per cycle.
             return process_due_publications(
@@ -345,4 +348,15 @@ def _record_failure(
         publication.status = "failed"
 
     publication.error_message = message[:4000]
-    logger.warning("Publication %s: %s", publication.id, message)
+    if isinstance(exc, PublishError):
+        detail = exc.diagnostic_detail()
+    else:
+        detail = type(exc).__name__
+    logger.warning(
+        "Publication %s failed with %s (attempt %s/%s; retryable=%s).",
+        publication.id,
+        detail,
+        publication.attempts,
+        max_attempts,
+        retry,
+    )

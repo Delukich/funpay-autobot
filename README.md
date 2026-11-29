@@ -111,12 +111,12 @@ alembic upgrade head
 Start everything (web panel, background jobs and the Telegram bot) with one command:
 
 ```bash
-uvicorn app.main:app --port 8000
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 ```
 
 On Windows you can also just double-click `Start FunPayAutoBot.bat`: it applies pending migrations, starts the server in a terminal window and opens the panel (close the window to stop).
 
-Open <http://localhost:8000>, go to **Settings → Check connection → Sync catalog**, then to **Auto-copy** to add your first category.
+Open <http://127.0.0.1:8000>, go to **Settings → Check connection → Sync catalog**, then to **Auto-copy** to add your first category.
 
 New to Python or PostgreSQL? There is a step-by-step Windows guide: [docs/SETUP_FROM_SCRATCH.md](docs/SETUP_FROM_SCRATCH.md).
 

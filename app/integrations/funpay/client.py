@@ -18,6 +18,7 @@ from app.integrations.funpay.offers import (
     OwnOffer,
     parse_offer_form,
     parse_own_offers,
+    validate_offer_action,
 )
 
 
@@ -201,13 +202,14 @@ class FunPayClient:
         """Submit an offer form loaded by this client with `values` applied."""
 
         response = self.http.post(
-            form.action,
+            validate_offer_action(form.action),
             data=form.to_post_data(values),
             headers={
                 # The site's own offer editor sends the form via AJAX.
                 "X-Requested-With": "XMLHttpRequest",
                 "Referer": self.offer_edit_url(node_id),
             },
+            follow_redirects=False,
         )
         response.raise_for_status()
 

@@ -1,6 +1,6 @@
 ﻿"""Telegram bot: started by the web server (one command for everything) or alone.
 
-    .venv/Scripts/python.exe -m uvicorn app.main:app --port 8000   # server + bot
+    .venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers  # server + bot
     .venv/Scripts/python.exe -m app.telegram.main                  # bot only
 
 Telegram lets only ONE process poll a bot: with TELEGRAM_BOT_IN_SERVER=true
@@ -38,7 +38,7 @@ class TelegramPollingConflict(RuntimeError):
 def _claim_polling_process(token: str):
     """Cross-process, token-scoped lock; OS releases it if the bot crashes."""
     if not _polling_process_lock.acquire(blocking=False):
-        raise TelegramPollingConflict("Telegram polling уже запущений у цьому процесі.")
+        raise TelegramPollingConflict("Telegram polling is already running in this process.")
 
     stream = None
     locked = False
@@ -61,8 +61,8 @@ def _claim_polling_process(token: str):
             locked = True
         except OSError as exc:
             raise TelegramPollingConflict(
-                "Інший процес уже опитує Telegram для цього токена. "
-                "Зупини його або вимкни Telegram у сервері перед окремим запуском."
+                "Another process is already polling Telegram for this token. "
+                "Stop it or disable Telegram in the server before starting a separate bot process."
             ) from exc
         yield
     finally:
@@ -129,10 +129,10 @@ async def run_in_server() -> None:
 
 async def main():
     if not settings.TELEGRAM_BOT_TOKEN:
-        raise RuntimeError("TELEGRAM_BOT_TOKEN не налаштовано у .env.")
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is not configured in .env.")
 
     if not settings.TELEGRAM_ALLOWED_USER_IDS:
-        raise RuntimeError("TELEGRAM_ALLOWED_USER_IDS не налаштовано у .env.")
+        raise RuntimeError("TELEGRAM_ALLOWED_USER_IDS is not configured in .env.")
 
     logging.basicConfig(
         level=logging.INFO,
@@ -140,8 +140,8 @@ async def main():
     )
     if settings.TELEGRAM_BOT_IN_SERVER:
         logger.warning(
-            "Бот також запускається разом із вебсервером (TELEGRAM_BOT_IN_SERVER=true). "
-            "Якщо сервер зараз працює, Telegram не дасть двом процесам отримувати оновлення."
+            "The bot also starts with the web server (TELEGRAM_BOT_IN_SERVER=true). "
+            "If the server is already running, Telegram will not allow two processes to receive updates."
         )
     await run_bot()
 

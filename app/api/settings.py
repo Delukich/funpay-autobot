@@ -50,9 +50,27 @@ def get_or_create_settings(db: Session) -> AppSettings:
     return settings
 
 
+def get_settings_readonly(db: Session) -> AppSettings:
+    """Read settings without persisting the model defaults when the row is absent."""
+
+    settings = db.get(AppSettings, 1)
+    if settings is not None:
+        return settings
+    return AppSettings(
+        id=1,
+        commission_percent=Decimal("0.00"),
+        auto_copy_enabled=False,
+        original_watch_mode="off",
+        replace_delete_first=False,
+        notify_original_gone=True,
+        notify_replaced=True,
+        copy_without_photos_on_failure=False,
+    )
+
+
 @router.get("/commission", response_model=CommissionRead)
 def get_commission(db: Session = Depends(get_db)):
-    return get_or_create_settings(db)
+    return get_settings_readonly(db)
 
 
 @router.put("/commission", response_model=CommissionRead)
@@ -81,6 +99,31 @@ def get_funpay_session():
 
 @router.get("/funpay/status")
 def get_funpay_status():
+    """Return the last known session state without checking FunPay."""
+    status = funpay_session.status()
+    configured = bool(settings.FUNPAY_GOLDEN_KEY)
+    message = (
+        "Ключ FunPay не налаштовано в .env."
+        if not configured
+        else status["message"]
+        or (
+            "З'єднання з FunPay успішне."
+            if status["ok"] is True
+            else "Перевірка з'єднання ще не виконувалася."
+        )
+    )
+    return {
+        "configured": configured,
+        "authenticated": status["ok"],
+        "user_id": None,
+        "locale": None,
+        "message": message,
+    }
+
+
+@router.post("/funpay/status")
+def check_funpay_status():
+    """Check the FunPay session when explicitly requested by the user."""
     if not settings.FUNPAY_GOLDEN_KEY:
         return {
             "configured": False,
@@ -139,7 +182,7 @@ class MarketCategoryUpdate(BaseModel):
 
 @router.get("/market-category")
 def get_market_category(db: Session = Depends(get_db)):
-    category_id = get_or_create_settings(db).market_category_id
+    category_id = get_settings_readonly(db).market_category_id
     item = get_subcategory_with_game(db, category_id) if category_id else None
     return {"category": serialize_subcategory(item) if item else None}
 
@@ -163,7 +206,7 @@ def update_market_category(data: MarketCategoryUpdate, db: Session = Depends(get
 
 @router.get("/market-filters")
 def get_market_filters(db: Session = Depends(get_db)):
-    return {"filters": get_or_create_settings(db).market_filters or {}}
+    return {"filters": get_settings_readonly(db).market_filters or {}}
 
 
 @router.put("/market-filters")
@@ -182,7 +225,7 @@ def get_background_status(db: Session = Depends(get_db)):
     pacing = publish_limits(db)
 
     return {
-        "auto_copy": get_or_create_settings(db).auto_copy_enabled,
+        "auto_copy": get_settings_readonly(db).auto_copy_enabled,
         "pacing": {
             "min_delay_seconds": round(pacing.min_delay_seconds),
             "max_delay_seconds": round(pacing.max_delay_seconds),

@@ -145,6 +145,20 @@ def _readable(exc: Exception) -> str:
     return str(exc)
 
 
+def _image_transfer_diagnostic(exc: Exception) -> str:
+    """Describe image-transfer failures for logs without recording request data."""
+    cause = exc
+    while cause is not None:
+        if isinstance(cause, PhotoQuotaExceeded):
+            return "FunPay image upload quota was reached."
+        if isinstance(cause, httpx.HTTPStatusError):
+            return f"FunPay returned HTTP {cause.response.status_code} during image transfer."
+        if isinstance(cause, httpx.TransportError):
+            return f"FunPay image transfer transport error ({type(cause).__name__})."
+        cause = cause.__cause__
+    return f"Image transfer failed ({type(exc).__name__})."
+
+
 # Stock of a copy when the original does not show any quantity.
 DEFAULT_AMOUNT = 1
 
@@ -578,19 +592,26 @@ def _copy_and_publish_source_offer_locked(
     copied_images = None
     if source_images:
         problem = None
+        log_problem = None
         if photo_quota_left() > 0:
             problem = "FunPay тимчасово не приймає нові фото (ліміт завантажень акаунта)."
+            log_problem = "FunPay is temporarily refusing new image uploads (account upload quota)."
         else:
             try:
                 copied_images = client.copy_offer_images(
                     source_images, source.node_id, pause_seconds=photo_upload_pause(db))
             except PhotoQuotaExceeded as exc:
                 _remember_photo_quota()
-                problem = f"Не вдалося перенести фото конкурента: {_readable(exc)}"
+                detail = _readable(exc)
+                problem = f"Не вдалося перенести фото конкурента: {detail}"
+                log_problem = f"Competitor image transfer failed: {_image_transfer_diagnostic(exc)}"
             except Exception as exc:
-                problem = f"Не вдалося перенести фото конкурента: {_readable(exc)}"
+                detail = _readable(exc)
+                problem = f"Не вдалося перенести фото конкурента: {detail}"
+                log_problem = f"Competitor image transfer failed: {_image_transfer_diagnostic(exc)}"
         if problem is None and not copied_images:
             problem = "FunPay не повернув ID перенесених фото; публікацію зупинено."
+            log_problem = "FunPay returned no IDs for copied images; publication was stopped."
         if problem is not None and photo_quota_left() > 0 and not _without_photos_allowed(db):
             # Not this offer's fault: wait for the quota instead of skipping it.
             raise PhotoQuotaPause(problem)
@@ -600,7 +621,11 @@ def _copy_and_publish_source_offer_locked(
             # published without them - except on 429, which only means "wait".
             if "429" in problem or not _without_photos_allowed(db):
                 raise ServiceError(problem, 502)
-            logger.warning("Offer %s is copied without photos: %s", offer_id, problem)
+            logger.warning(
+                "Offer %s is copied without photos: %s",
+                offer_id,
+                log_problem or "image transfer failed",
+            )
             copied_images = None
     if copied_images:
         draft.images = copied_images

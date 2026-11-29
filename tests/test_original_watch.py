@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -7,6 +8,7 @@ from sqlalchemy import select
 
 from app.db.models import AppSettings, AutoCopyCategory, ListingDraft, Publication
 from app.integrations.funpay.market import MarketOffer
+from app.jobs.original_watch import _log_result
 from app.services import auto_copy, original_watch as ow
 from app.services.funpay_publisher import PermanentPublishError
 from app.services.market import MarketError
@@ -320,7 +322,7 @@ def test_original_coming_back_resets_suspicion(env):
     assert p.original_state == "alive" and p.original_gone_checks == 0
 
 
-def test_mass_disappearance_is_treated_as_funpay_failure(env):
+def test_mass_disappearance_is_treated_as_funpay_failure(env, caplog):
     env.setup()
     ids = []
     with env.factory() as db:
@@ -330,9 +332,17 @@ def test_mass_disappearance_is_treated_as_funpay_failure(env):
         env.make_due(pub)
     result = env.run(FakeClient({70 + i: [GONE] for i in range(5)}))
     assert result.anomaly and result.replaced == 0 and result.gone == 0
+    assert result.anomaly_gone == result.checked == 5
     assert env.deleted == []
     assert all(env.publication(pub).original_state != "gone" for pub in ids)
     assert any("збій FunPay" in note for note in env.notes)
+
+    _log_result(result)
+    message = next(record.getMessage() for record in caplog.records
+                   if "Original listing monitoring: checked" in record.getMessage())
+    assert "possible FunPay outage: 5 of 5 original listings appeared unavailable" in message
+    assert "no state was changed" in message
+    assert not re.search(r"[А-Яа-яІіЇїЄєҐґ]", message)
 
 
 def test_rate_limit_stops_the_pass(env, monkeypatch):

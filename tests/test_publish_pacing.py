@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+import logging
+import re
 
 import pytest
 from sqlalchemy import select
@@ -61,7 +63,32 @@ def test_daily_limit(session_factory):
         for minutes in (200, 300, 400):
             add_published(db, seconds_ago=minutes * 60)
         assert publish_pacing.saves_last_24h(db) == 3
-        assert "ліміт 3" in publish_pacing.blocking_reason(db)
+        reason = publish_pacing.blocking_reason(db)
+        assert "ліміт 3" in reason
+        assert publish_pacing.english_blocking_reason(reason) == (
+            "Daily publication limit of 3 per 24 hours reached "
+            "(FunPay rate-limit protection). Change it in Auto-copy > Pause and limit."
+        )
+
+
+def test_auto_copy_wait_log_is_english_for_generated_anti_spam_reason(
+    session_factory, monkeypatch, caplog
+):
+    from app.jobs.auto_copy import _log_outcome
+
+    monkeypatch.setattr(publish_pacing.settings, "PUBLISH_DAILY_LIMIT", 0)
+    monkeypatch.setattr(publish_pacing, "wait_seconds", lambda db: 22)
+    with session_factory() as db:
+        reason = publish_pacing.blocking_reason(db)
+
+    assert reason == "Антиспам-пауза: наступну публікацію можна зробити через 23 с."
+    with caplog.at_level(logging.INFO, logger="app.jobs.auto_copy"):
+        _log_outcome(f"waiting: {reason}")
+
+    message = next(record.getMessage() for record in caplog.records
+                   if record.name == "app.jobs.auto_copy")
+    assert message == "Auto-copy: waiting: Anti-spam cooldown: next publication is available in 23 s."
+    assert not re.search(r"[А-Яа-яІіЇїЄєҐґ]", message)
 
 
 def test_daily_limit_ignores_older_than_24h(session_factory):

@@ -1,4 +1,5 @@
 import asyncio
+from ipaddress import ip_address
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -75,6 +76,69 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+LOCAL_HOST_ORIGINS = {
+    "127.0.0.1:8000": "http://127.0.0.1:8000",
+    "localhost:8000": "http://localhost:8000",
+}
+FORWARDED_HEADERS = {
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-port",
+    "x-forwarded-prefix",
+    "x-forwarded-proto",
+}
+SAFE_HTTP_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+@app.middleware("http")
+async def restrict_to_loopback(request: Request, call_next):
+    client = request.client
+    try:
+        is_loopback = client is not None and ip_address(client.host).is_loopback
+    except ValueError:
+        is_loopback = False
+
+    if not is_loopback:
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "The web panel is available only on this computer."},
+        )
+
+    host_headers = request.headers.getlist("host")
+    if len(host_headers) != 1:
+        return JSONResponse(status_code=400, content={"detail": "Invalid Host header."})
+
+    host = host_headers[0].casefold()
+    expected_origin = LOCAL_HOST_ORIGINS.get(host)
+    if expected_origin is None:
+        return JSONResponse(status_code=400, content={"detail": "Invalid Host header."})
+
+    if any(header in request.headers for header in FORWARDED_HEADERS):
+        return JSONResponse(status_code=403, content={"detail": "Forwarded requests are not allowed."})
+
+    origin_headers = request.headers.getlist("origin")
+    if len(origin_headers) > 1:
+        return JSONResponse(status_code=403, content={"detail": "Ambiguous Origin header."})
+
+    origin = origin_headers[0] if origin_headers else None
+    if origin is not None and origin.casefold() != expected_origin:
+        return JSONResponse(status_code=403, content={"detail": "Cross-origin requests are not allowed."})
+
+    fetch_site_headers = request.headers.getlist("sec-fetch-site")
+    if len(fetch_site_headers) > 1:
+        return JSONResponse(status_code=403, content={"detail": "Ambiguous request metadata."})
+
+    fetch_site = fetch_site_headers[0] if fetch_site_headers else None
+    if fetch_site is not None and fetch_site.casefold() not in {"same-origin", "none"}:
+        return JSONResponse(status_code=403, content={"detail": "Cross-origin requests are not allowed."})
+
+    if request.method not in SAFE_HTTP_METHODS:
+        if origin is None or (fetch_site is not None and fetch_site.casefold() != "same-origin"):
+            return JSONResponse(status_code=403, content={"detail": "A same-origin request is required."})
+
+    return await call_next(request)
 
 
 def language_of(request: Request) -> str:
